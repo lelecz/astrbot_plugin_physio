@@ -1,8 +1,8 @@
 # 生理状态（AstrBot 插件 v0.2.2）
 
-[![GitHub](https://img.shields.io/badge/GitHub-lelecz%2Fman-blue?logo=github)](https://github.com/lelecz/man)
+[![GitHub](https://img.shields.io/badge/GitHub-lelecz%2Fastrbot_plugin_physio-blue?logo=github)](https://github.com/lelecz/astrbot_plugin_physio)
 
-> 仓库地址：https://github.com/lelecz/man
+> 仓库地址：https://github.com/lelecz/astrbot_plugin_physio
 
 给机器人一副真的身体：饱食、水分、精力、困意、情绪、体温、疼痛、月经周期、怀孕，
 全部随真实时间衰减，落盘到每个会话一个 `json`，重启不清零。
