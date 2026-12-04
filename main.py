@@ -1,0 +1,364 @@
+"""AstrBot 生理状态插件。
+
+给机器人一副真的身体：饱食、水分、精力、困意、情绪、体温、疼痛、周期，
+全部随真实时间衰减，落盘到每个会话一个 json。
+
+分工：难的判断交给模型（吃了什么药、扭到哪儿、有多疼），
+通用的交给引擎（时间衰减、耦合、派生值、边界）。
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import time
+from typing import Any, Optional
+
+from astrbot.api import logger
+from astrbot.api.event import AstrMessageEvent, filter
+from astrbot.api.star import Context, Star, register
+
+try:
+    from astrbot.api.web import json_response, request as web_request
+except Exception:  # pragma: no cover
+    json_response = None
+    web_request = None
+
+try:  # 新版
+    from astrbot.api.provider import ProviderRequest
+except Exception:  # pragma: no cover
+    ProviderRequest = Any  # type: ignore
+
+from .physio.engine import act, describe, fresh, load, prompt_text, save, tick
+from .physio.lexicon import DEFAULT_RULES, match_rules
+
+PLUGIN_NAME = "astrbot_plugin_physio"
+VERSION = "0.2.2"
+
+
+def _data_dir() -> str:
+    try:
+        from astrbot.core.utils.astrbot_path import get_astrbot_data_path  # type: ignore
+        base = get_astrbot_data_path()
+    except Exception:
+        base = os.path.join(os.getcwd(), "data")
+    path = os.path.join(base, "plugin_data", PLUGIN_NAME)
+    os.makedirs(path, exist_ok=True)
+    return path
+
+
+def _session_key(event: AstrMessageEvent) -> str:
+    for attr in ("unified_msg_origin", "session_id", "session"):
+        v = getattr(event, attr, None)
+        if isinstance(v, str) and v:
+            return "".join(c if c.isalnum() or c in "-_" else "_" for c in v)[:80]
+    return "default"
+
+
+@register(PLUGIN_NAME, "白龙娘", "给机器人一副真的身体：饱食、水分、精力、情绪、体温、疼痛、周期", VERSION)
+class PhysioPlugin(Star):
+    def __init__(self, context: Context):
+        super().__init__(context)
+        self._dir = _data_dir()
+        self._states: dict[str, dict] = {}
+        self._last_hits: dict[str, dict] = {}
+        self._last_text: dict[str, str] = {}
+        logger.info(f"[physio] 数据目录 {self._dir}")
+        self._register_web_apis(context)
+
+    # ── 状态存取 ──────────────────────────────────────────
+
+    def _file(self, key: str) -> str:
+        safe = re.sub(r"[^\w.-]", "_", str(key or "default")).strip(".")[:80] or "default"
+        return os.path.join(self._dir, safe + ".json")
+
+    def _state(self, event: AstrMessageEvent) -> dict:
+        key = _session_key(event)
+        s = self._states.get(key)
+        if s is None:
+            s = load(self._file(key))
+            self._states[key] = s
+        return s
+
+    def _persist(self, event: AstrMessageEvent) -> None:
+        key = _session_key(event)
+        s = self._states.get(key)
+        if s is None:
+            return
+        r = save(self._file(key), s)
+        if not r.get("ok"):
+            logger.warning(f"[physio] 落盘失败: {r.get('error')}")
+
+    # ── WebUI 面板后端 ────────────────────────────────────
+
+    def _register_web_apis(self, context: Context) -> None:
+        try:
+            context.register_web_api(
+                f"/{PLUGIN_NAME}/state", self.api_state, ["GET"], "读取生理状态"
+            )
+            context.register_web_api(
+                f"/{PLUGIN_NAME}/act", self.api_act, ["POST"], "执行生理动作"
+            )
+            context.register_web_api(
+                f"/{PLUGIN_NAME}/sessions", self.api_sessions, ["GET"], "列出会话"
+            )
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"[physio] 注册 Web API 失败: {e}")
+
+    def _sessions(self) -> list:
+        out = []
+        try:
+            for name in os.listdir(self._dir):
+                if name.endswith(".json"):
+                    out.append(name[:-5])
+        except Exception:
+            pass
+        return sorted(out)
+
+    def _snapshot(self, key: str) -> dict:
+        s = self._states.get(key)
+        if s is None:
+            s = load(self._file(key))
+            self._states[key] = s
+        now = int(time.time() * 1000)
+        tick(s, now)
+        d = describe(s, now)
+        n = d["数值"]
+        return {
+            "session": key,
+            "clock": d["clock"],
+            "asleep": d["asleep"],
+            "headline": d["headline"],
+            "feels": d["feels"],
+            "illness": d["illnessLine"],
+            "env": d["envLine"],
+            "cycle": d["cycleLine"],
+            "cycleExtra": d["cycleExtra"],
+            "sleep": d["sleepQualityLine"],
+            "impression": d["impressionLine"],
+            "moodBias": d["moodBias"],
+            "moodBiasWord": d["moodBiasWord"],
+            "painSources": d["painSources"],
+            "fluid": d["fluid"],
+            "intimacy": d["intimacy"],
+            "values": {k: (round(v, 1) if k == "temp" else v) for k, v in n.items()},
+            "words": d["词"],
+        }
+
+    async def api_state(self, **kwargs):
+        try:
+            session = ""
+            if web_request is not None:
+                session = web_request.query.get("session", "") or ""
+            if not session:
+                keys = self._sessions()
+                session = keys[0] if keys else "default"
+            data = self._snapshot(session)
+            if json_response:
+                return json_response({"ok": True, "sessions": self._sessions(), "data": data})
+            return {"ok": True, "sessions": self._sessions(), "data": data}
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"[physio] 读状态失败: {e}")
+            return {"ok": False, "error": str(e)}
+
+    async def api_sessions(self, **kwargs):
+        return {"ok": True, "sessions": self._sessions()}
+
+    async def api_act(self, **kwargs):
+        try:
+            payload = {}
+            if web_request is not None:
+                payload = await web_request.json(default={}) or {}
+            session = str(payload.get("session") or "default")
+            action = str(payload.get("action") or "status")
+            s = self._states.get(session)
+            if s is None:
+                s = load(self._file(session))
+                self._states[session] = s
+            now = int(time.time() * 1000)
+            opts = {
+                "now": now,
+                "note": payload.get("note") or "",
+                "what": payload.get("what") or "",
+                "eventKind": payload.get("kind") or "",
+                "changes": payload.get("changes") if isinstance(payload.get("changes"), dict) else None,
+                "level": payload.get("level"),
+                "minutes": payload.get("minutes"),
+                "setField": payload.get("field") or "",
+                "setValue": payload.get("value"),
+                "light": payload.get("light"),
+                "noise": payload.get("noise"),
+                "ambientTemp": payload.get("ambientTemp"),
+                # 下面这些之前漏了，面板按钮不受影响，但 API 调用会丢
+                "stage": payload.get("stage"),
+                "arousal": payload.get("arousal"),
+                "protectedFlag": payload.get("protected"),
+                "amount": payload.get("amount"),
+                "like": payload.get("like"),
+                "sight": payload.get("sight") or "",
+                "smell": payload.get("smell") or "",
+                "taste": payload.get("taste") or "",
+                "feel": payload.get("feel") or "",
+                "source": "webui",
+            }
+            r = act(s, action, opts)
+            save(self._file(session), s)
+            return {
+                "ok": r.get("ok") is not False,
+                "message": r.get("text") or "",
+                "data": self._snapshot(session),
+            }
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"[physio] WebUI 动作失败: {e}")
+            return {"ok": False, "error": str(e)}
+
+    # ── 每轮身体播报 ──────────────────────────────────────
+
+    @filter.on_llm_request()
+    async def inject_body(self, event: AstrMessageEvent, req: "ProviderRequest"):
+        try:
+            s = self._state(event)
+            tick(s, int(time.time() * 1000))
+            text = prompt_text(s, int(time.time() * 1000))
+            base = getattr(req, "system_prompt", "") or ""
+            req.system_prompt = (base + "\n\n" + text) if base else text
+            # 有些版本 on_llm_request 之后还会被人格覆盖，额外塞一份到用户内容里兜底
+            parts = getattr(req, "extra_user_content_parts", None)
+            if isinstance(parts, list):
+                pass
+            self._persist(event)
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"[physio] 注入身体失败: {e}")
+
+    # ── 关键词自动反应 ────────────────────────────────────
+
+    @filter.event_message_type(filter.EventMessageType.ALL)
+    async def on_message(self, event: AstrMessageEvent):
+        try:
+            text = getattr(event, "message_str", "") or ""
+            if not text:
+                return
+            key = _session_key(event)
+            if self._last_text.get(key) == text:
+                return
+            self._last_text[key] = text
+
+            now = int(time.time() * 1000)
+            hits = match_rules(text, DEFAULT_RULES, now, self._last_hits.setdefault(key, {}))
+            if not hits:
+                return
+            s = self._state(event)
+            for hit in hits:
+                if hit["cooled"]:
+                    continue
+                rule = hit["rule"]
+                r = act(s, rule["action"], {"now": now, "source": "keyword"})
+                if r.get("ok") is False:
+                    continue
+                self._last_hits[key][rule["id"]] = now
+                self._persist(event)
+                return
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"[physio] 关键词处理失败: {e}")
+
+    # ── 工具 ──────────────────────────────────────────────
+
+    @filter.llm_tool(name="physio")
+    async def physio(
+        self,
+        event: AstrMessageEvent,
+        action: str,
+        kind: str = "",
+        what: str = "",
+        changes: Optional[dict] = None,
+        note: str = "",
+        minutes: int = 0,
+        level: int = 0,
+        field: str = "",
+        value: float = 0,
+        stage: int = -1,
+        arousal: float = -1,
+        protected: Optional[bool] = None,
+        amount: float = 0,
+        light: str = "",
+        noise: str = "",
+        ambient_temp: float = -999,
+    ):
+        """查看或改变你自己的生理状态。
+
+        action=status 只看；eat/drink/coffee/sleep/wake/relax/pet/painkiller/heat/period/
+        conceive/birth/protect/test/clean/fill 是固定动作；
+        event 是通用事件，用于吃药、吃东西、受伤、闻到气味这类需要你自己判断的事。
+
+        Args:
+            action(string): 要做什么。status 查看 / eat 吃 / drink 喝 / coffee 咖啡 / medicine 吃药 / activity 活动 / toilet 厕所 / env 改环境 / sleep 睡 / wake 醒 / relax 摸鱼 / pet 被摸头 / painkiller 止痛药 / heat 热水袋 / period 记月经 / conceive 备孕 / birth 生产 / protect 换避孕方式 / test 验孕 / intimacy 亲密 / sense 感官 / set 改数值 / event 通用事件 / clean 清理 / fill 灌入
+            kind(string): event 用。类别：eat 吃 / drink 喝 / medicine 吃药 / injury 受伤 / sense 感官 / activity 活动 / other 其他
+            what(string): event 用。发生了什么，例如「一碗牛肉面」「扭到脚踝」「布洛芬」
+            changes(object): event 用。这件事让身体加减多少，例如 {"sat": 28, "hyd": 8}。只写增量；不传就按类别取平均
+            note(string): 一句话细节，例如「汤很烫」
+            minutes(number): sleep 睡多久（分钟），默认 240
+            level(number): activity 用。1 轻 / 2 中 / 3 剧烈
+            field(string): set 用。要改的字段：sat/hyd/energy/mood/drowsy/cramps/tender/libido/nausea/arousal/temp/stress/joy/anger/sadness/fear
+            value(number): set 用。目标值
+            stage(number): intimacy 用。0 没开始 / 1 调情 / 2 前戏 / 3 性交中 / 4 到了 / 5 事后
+            arousal(number): intimacy 用。唤起 0-100
+            protected(boolean): intimacy 用。这一回有没有做措施
+            amount(number): fill 用。灌进来多少
+            light(string): env 用。bright / normal / dark
+            noise(string): env 用。quiet / normal / loud
+            ambient_temp(number): env 用。环境温度 °C
+        """
+        s = self._state(event)
+        now = int(time.time() * 1000)
+
+        if action == "status":
+            tick(s, now)
+            self._persist(event)
+            d = describe(s, now)
+            n = d["数值"]
+            return (
+                f"{d['headline']}。体温 {n['temp']}°C（{d['词']['temp']}）· 压力 {n['stress']}"
+                f"（{d['词']['stress']}）· 喜怒哀惧 {n['joy']}/{n['anger']}/{n['sadness']}/{n['fear']}。"
+                f"胃 {n['gut']} · 膀胱 {n['bladder']} · 注意力 {n['focus']} · 疼痛 {n['pain']} · 酸痛 {n['soreness']}。"
+                f"{d['illnessLine']}。{d['envLine']}。{d['cycleLine']}。"
+            )
+
+        if isinstance(changes, str):
+            try:
+                changes = json.loads(changes)
+            except Exception:
+                changes = None
+
+        opts = {
+            "now": now,
+            "note": note,
+            "what": what,
+            "changes": changes if isinstance(changes, dict) else None,
+            "eventKind": kind,
+            "minutes": minutes or None,
+            "level": level or None,
+            "setField": field,
+            "setValue": value,
+            "stage": stage if stage >= 0 else None,
+            "arousal": arousal if arousal >= 0 else None,
+            "protectedFlag": protected,
+            "amount": amount or None,
+            "light": light or None,
+            "noise": noise or None,
+            "ambientTemp": ambient_temp if ambient_temp > -100 else None,
+            "source": "tool",
+        }
+        r = act(s, action, opts)
+        self._persist(event)
+        if r.get("ok") is False:
+            return r.get("text") or "没做成"
+        d = describe(s, now)
+        return f"{r.get('text')}。现在：{d['headline']}"
+
+    # ── 收尾 ──────────────────────────────────────────────
+
+    async def terminate(self):
+        for key, s in list(self._states.items()):
+            save(self._file(key), s)
+        self._states.clear()

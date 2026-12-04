@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>生理状态</title>
+<style>
+  :root {
+    --bg: #12141a;
+    --card: #1a1d26;
+    --card2: #21252f;
+    --line: #2c313d;
+    --text: #e6e8ee;
+    --muted: #8b91a1;
+    --good: #4ade80;
+    --info: #60a5fa;
+    --warn: #fbbf24;
+    --bad: #f87171;
+    --muted-tone: #6b7280;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 16px;
+    background: var(--bg); color: var(--text);
+    font: 14px/1.55 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+  }
+  .wrap { max-width: 760px; margin: 0 auto; }
+  .bar { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
+  .bar h1 { font-size: 17px; margin: 0; font-weight: 600; letter-spacing: .5px; }
+  .bar .spacer { flex: 1; }
+  select, button {
+    font: inherit; color: var(--text);
+    background: var(--card2); border: 1px solid var(--line);
+    border-radius: 8px; padding: 6px 10px; cursor: pointer;
+  }
+  button:hover { border-color: #3d4454; }
+  button:active { transform: translateY(1px); }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--good); display: inline-block; }
+  .dot.off { background: var(--muted-tone); }
+
+  .card {
+    background: var(--card); border: 1px solid var(--line);
+    border-radius: 14px; padding: 14px 16px; margin-bottom: 12px;
+  }
+  .card h2 {
+    font-size: 12px; font-weight: 600; color: var(--muted);
+    margin: 0 0 10px; letter-spacing: 1px;
+  }
+  .headline { font-size: 15px; line-height: 1.6; }
+  .sub { color: var(--muted); font-size: 12px; margin-top: 6px; }
+
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+  .metric { background: var(--card2); border-radius: 10px; padding: 9px 11px; }
+  .metric .row { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; }
+  .metric .name { font-size: 12px; color: var(--muted); }
+  .metric .val { font-size: 13px; font-variant-numeric: tabular-nums; }
+  .track { height: 5px; background: #0d0f14; border-radius: 3px; margin-top: 7px; overflow: hidden; }
+  .fill { height: 100%; border-radius: 3px; transition: width .4s ease; }
+  .fill.good { background: linear-gradient(90deg, #22c55e, #4ade80); }
+  .fill.info { background: linear-gradient(90deg, #3b82f6, #60a5fa); }
+  .fill.warn { background: linear-gradient(90deg, #f59e0b, #fbbf24); }
+  .fill.bad  { background: linear-gradient(90deg, #dc2626, #f87171); }
+  .fill.muted{ background: linear-gradient(90deg, #4b5563, #6b7280); }
+
+  .tag {
+    display: inline-block; font-size: 11px; padding: 1px 7px;
+    border-radius: 999px; border: 1px solid var(--line); color: var(--muted);
+    margin-right: 6px;
+  }
+  .tag.warn { color: var(--warn); border-color: #4a3a12; }
+  .tag.bad { color: var(--bad); border-color: #4a1f1f; }
+
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  .actions button { flex: 0 0 auto; font-size: 13px; padding: 7px 13px; }
+  .actions button.primary { background: #1e3a5f; border-color: #2a4f7f; }
+
+  .log {
+    font-size: 12px; color: var(--muted); margin-top: 10px;
+    min-height: 18px; font-variant-numeric: tabular-nums;
+  }
+  .empty { color: var(--muted); font-size: 13px; }
+  .err { color: var(--bad); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="bar">
+    <h1>生理状态</h1>
+    <span id="statusDot" class="dot off"></span>
+    <div class="spacer"></div>
+    <select id="session"></select>
+    <button id="refresh">刷新</button>
+  </div>
+
+  <div class="card">
+    <h2>现在</h2>
+    <div id="headline" class="headline empty">正在读取…</div>
+    <div id="meta" class="sub"></div>
+  </div>
+
+  <div class="card">
+    <h2>身体</h2>
+    <div id="grid" class="grid"></div>
+  </div>
+
+  <div class="card">
+    <h2>状态</h2>
+    <div id="tags" class="sub"></div>
+  </div>
+
+  <div class="card">
+    <h2>动作</h2>
+    <div id="actions" class="actions"></div>
+    <div id="log" class="log"></div>
+  </div>
+</div>
+
+<script>
+(function () {
+  const bridge = window.AstrBotPluginView || window.AstrBotPluginPage || null;
+  const $ = (id) => document.getElementById(id);
+  let current = "";
+  let timer = null;
+
+  const FIELDS = [
+    ["sat", "饱食"], ["hyd", "水分"], ["energy", "精力"], ["drowsy", "困意"],
+    ["mood", "心情"], ["stress", "压力"], ["focus", "注意力"],
+    ["gut", "胃"], ["bladder", "膀胱"],
+    ["cramps", "痛经"], ["tender", "胀痛"], ["libido", "性欲"],
+    ["nausea", "孕吐"], ["arousal", "唤起"], ["pain", "疼痛"], ["soreness", "酸痛"],
+    ["temp", "体温"], ["immunity", "免疫"],
+    ["joy", "喜"], ["anger", "怒"], ["sadness", "哀"], ["fear", "惧"],
+  ];
+
+  const ACTIONS = [
+    ["eat", "吃饭"], ["drink", "喝水"], ["coffee", "咖啡"],
+    ["sleep", "睡觉"], ["wake", "醒来"], ["relax", "摸鱼"],
+    ["pet", "摸头"], ["activity", "活动"], ["toilet", "厕所"],
+    ["painkiller", "止痛药"], ["heat", "热水袋"], ["clean", "清理"],
+  ];
+
+  function toneOf(key, v) {
+    if (key === "temp") return v >= 38.6 ? "bad" : v >= 37.6 ? "warn" : v < 36 ? "warn" : "good";
+    if (key === "drowsy" || key === "cramps" || key === "nausea" || key === "pain" ||
+        key === "soreness" || key === "stress" || key === "anger" || key === "sadness" ||
+        key === "fear" || key === "arousal" || key === "bladder" || key === "tender") {
+      return v >= 70 ? "bad" : v >= 40 ? "warn" : v >= 15 ? "info" : "good";
+    }
+    return v >= 70 ? "good" : v >= 40 ? "info" : v >= 20 ? "warn" : "bad";
+  }
+
+  function pctOf(key, v) {
+    if (key === "temp") return Math.max(0, Math.min(100, ((v - 35) / 7) * 100));
+    return Math.max(0, Math.min(100, v));
+  }
+
+  async function api(path, opts) {
+    if (bridge && typeof bridge.apiGet === "function") {
+      if (opts && opts.method === "POST") return bridge.apiPost(path, opts.body || {});
+      return bridge.apiGet(path);
+    }
+    const res = await fetch("/api/v1/plugins/extensions/astrbot_plugin_physio/" + path, opts);
+    return res.json();
+  }
+
+  function render(d) {
+    const v = d.values || {};
+    const w = d.words || {};
+    $("headline").textContent = d.headline || "—";
+    $("headline").className = "headline";
+    $("meta").textContent = [
+      d.clock, d.asleep ? "睡着" : "醒着", d.env,
+    ].filter(Boolean).join(" · ");
+
+    const tags = [];
+    if (d.illness && d.illness !== "目前没有疾病症状") tags.push('<span class="tag warn">' + d.illness + "</span>");
+    if (d.painSources && d.painSources.length) {
+      tags.push('<span class="tag bad">疼在 ' + d.painSources.map(x => x.label).join("、") + "</span>");
+    }
+    if (d.cycle) tags.push('<span class="tag">' + d.cycle + "</span>");
+    if (d.cycleExtra) tags.push('<span class="tag">' + d.cycleExtra + "</span>");
+    if (d.sleep) tags.push('<span class="tag">' + d.sleep + "</span>");
+    if (d.fluid && d.fluid.pct >= 8) tags.push('<span class="tag">' + d.fluid.word + "</span>");
+    if (d.intimacy && d.intimacy.stage > 0) tags.push('<span class="tag warn">' + d.intimacy.stageWord + "</span>");
+    if (d.moodBias && Math.abs(d.moodBias) > 0.5) tags.push('<span class="tag">心绪' + d.moodBiasWord + "</span>");
+    $("tags").innerHTML = tags.length ? tags.join("") : '<span class="empty">没什么特别的状态</span>';
+
+    $("grid").innerHTML = FIELDS.map(([k, label]) => {
+      const val = v[k];
+      if (val === undefined) return "";
+      const tone = toneOf(k, val);
+      const pct = pctOf(k, val);
+      const shown = k === "temp" ? Number(val).toFixed(1) : Math.round(val);
+      const word = w[k] || "";
+      return '<div class="metric">' +
+        '<div class="row"><span class="name">' + label + '</span>' +
+        '<span class="val">' + shown + (k === "temp" ? "°C" : "") + '</span></div>' +
+        '<div class="track"><div class="fill ' + tone + '" style="width:' + pct + '%"></div></div>' +
+        (word ? '<div class="sub" style="margin-top:5px;font-size:11px">' + word + '</div>' : "") +
+        '</div>';
+    }).join("");
+  }
+
+  async function load(session) {
+    try {
+      const q = session ? ("?session=" + encodeURIComponent(session)) : "";
+      const res = await api("state" + q);
+      const body = res && res.data ? res : (res || {});
+      if (!body.ok) throw new Error(body.error || "读取失败");
+      const sessions = body.sessions || [];
+      const sel = $("session");
+      if (sessions.length && sel.options.length !== sessions.length) {
+        sel.innerHTML = sessions.map(s => '<option value="' + s + '">' + s + "</option>").join("");
+      }
+      current = body.data.session;
+      sel.value = current;
+      render(body.data);
+      $("statusDot").className = "dot";
+    } catch (e) {
+      $("headline").textContent = "读取失败：" + e.message;
+      $("headline").className = "headline err";
+      $("statusDot").className = "dot off";
+    }
+  }
+
+  async function doAction(action) {
+    try {
+      $("log").textContent = "执行中…";
+      const res = await api("act", { method: "POST", body: { session: current, action } });
+      const body = res && res.data ? res : (res || {});
+      $("log").textContent = (body.ok ? "✓ " : "✗ ") + (body.message || body.error || "");
+      if (body.data) render(body.data);
+    } catch (e) {
+      $("log").textContent = "✗ " + e.message;
+    }
+  }
+
+  $("actions").innerHTML = ACTIONS.map(([a, label]) =>
+    '<button data-action="' + a + '">' + label + "</button>"
+  ).join("");
+  $("actions").addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-action]");
+    if (btn) doAction(btn.dataset.action);
+  });
+  $("refresh").addEventListener("click", () => load(current));
+  $("session").addEventListener("change", (e) => load(e.target.value));
+
+  load("");
+  timer = setInterval(() => load(current), 15000);
+  window.addEventListener("beforeunload", () => clearInterval(timer));
+})();
+</script>
+</body>
+</html>

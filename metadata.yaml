@@ -1,0 +1,12 @@
+name: astrbot_plugin_physio
+display_name: 生理状态
+desc: 给机器人一副真的身体：饱食、水分、精力、困意、情绪、体温、疼痛、周期，随真实时间衰减并落盘；带 WebUI 面板
+version: v0.2.2
+author: 白龙娘
+repo: https://github.com/lelecz/man
+astrbot_version: ">=4.0"
+views:
+  - name: panel
+    target: plugin_page
+    title: 生理状态
+    description: 查看身体各项指标，直接点按钮吃饭喝水睡觉
