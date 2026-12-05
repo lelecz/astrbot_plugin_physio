@@ -80,6 +80,12 @@
   }
   .empty { color: var(--muted); font-size: 13px; }
   .err { color: var(--bad); }
+
+  .ev { display: flex; gap: 8px; font-size: 12px; padding: 3px 0; border-bottom: 1px dashed #262b36; }
+  .ev:last-child { border-bottom: 0; }
+  .ev-t { color: var(--muted); flex: 0 0 auto; font-variant-numeric: tabular-nums; }
+  .ev-l { color: var(--text); flex: 0 0 auto; }
+  .ev-n { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 </style>
 </head>
 <body>
@@ -90,6 +96,9 @@
     <div class="spacer"></div>
     <select id="session"></select>
     <button id="refresh">刷新</button>
+    <button id="reset">重置</button>
+    <button id="delete">删除</button>
+    <button id="export">导出</button>
   </div>
 
   <div class="card">
@@ -109,6 +118,11 @@
   </div>
 
   <div class="card">
+    <h2>最近事件</h2>
+    <div id="events" class="sub"></div>
+  </div>
+
+  <div class="card">
     <h2>动作</h2>
     <div id="actions" class="actions"></div>
     <div id="log" class="log"></div>
@@ -121,6 +135,7 @@
   const $ = (id) => document.getElementById(id);
   let current = "";
   let timer = null;
+  let refreshSec = 15;
 
   const FIELDS = [
     ["sat", "饱食"], ["hyd", "水分"], ["energy", "精力"], ["drowsy", "困意"],
@@ -155,9 +170,12 @@
   }
 
   async function api(path, opts) {
+    opts = opts || {};
+    const method = (opts.method || "GET").toUpperCase();
     if (bridge && typeof bridge.apiGet === "function") {
-      if (opts && opts.method === "POST") return bridge.apiPost(path, opts.body || {});
-      return bridge.apiGet(path);
+      if (method === "POST") return bridge.apiPost(path, opts.body || {});
+      if (method === "DELETE" && typeof bridge.apiDelete === "function") return bridge.apiDelete(path);
+      if (method === "GET") return bridge.apiGet(path);
     }
     const res = await fetch("/api/v1/plugins/extensions/astrbot_plugin_physio/" + path, opts);
     return res.json();
@@ -199,6 +217,14 @@
         (word ? '<div class="sub" style="margin-top:5px;font-size:11px">' + word + '</div>' : "") +
         '</div>';
     }).join("");
+
+    const evs = d.events || [];
+    $("events").innerHTML = evs.length ? evs.slice(0, 12).map(e => {
+      const t = e.t ? new Date(e.t).toLocaleString("zh-CN", { hour12: false }) : "";
+      return '<div class="ev"><span class="ev-t">' + t + '</span>' +
+        '<span class="ev-l">' + (e.label || e.kind || "") + '</span>' +
+        '<span class="ev-n">' + (e.note || e.tag || "") + '</span></div>';
+    }).join("") : '<span class="empty">还没有记录</span>';
   }
 
   async function load(session) {
@@ -209,11 +235,17 @@
       if (!body.ok) throw new Error(body.error || "读取失败");
       const sessions = body.sessions || [];
       const sel = $("session");
-      if (sessions.length && sel.options.length !== sessions.length) {
-        sel.innerHTML = sessions.map(s => '<option value="' + s + '">' + s + "</option>").join("");
-      }
+      const keep = current || sel.value;
+      sel.innerHTML = sessions.map(s => '<option value="' + s + '">' + s + "</option>").join("");
       current = body.data.session;
-      sel.value = current;
+      if (sessions.indexOf(current) >= 0) sel.value = current;
+      else if (keep && sessions.indexOf(keep) >= 0) sel.value = keep;
+      const cfg = body.data.config || {};
+      if (cfg.refreshSeconds && cfg.refreshSeconds !== refreshSec) {
+        refreshSec = cfg.refreshSeconds;
+        clearInterval(timer);
+        timer = setInterval(() => load(current), refreshSec * 1000);
+      }
       render(body.data);
       $("statusDot").className = "dot";
     } catch (e) {
@@ -235,6 +267,56 @@
     }
   }
 
+  async function doReset() {
+    if (!current) return;
+    if (!confirm("把「" + current + "」重置成刚出生？这会清掉现在的身体状态。")) return;
+    try {
+      $("log").textContent = "重置中…";
+      const res = await api("reset", { method: "POST", body: { session: current } });
+      const body = res || {};
+      $("log").textContent = (body.ok ? "✓ " : "✗ ") + (body.message || body.error || "");
+      if (body.data) render(body.data);
+    } catch (e) {
+      $("log").textContent = "✗ " + e.message;
+    }
+  }
+
+  async function doDelete() {
+    if (!current) return;
+    if (!confirm("删除会话「" + current + "」？这会删掉它的存档文件。")) return;
+    try {
+      $("log").textContent = "删除中…";
+      const res = await api("session?session=" + encodeURIComponent(current), { method: "DELETE" });
+      const body = res || {};
+      $("log").textContent = (body.ok ? "✓ " : "✗ ") + (body.message || body.error || "");
+      if (body.ok) {
+        current = "";
+        load("");
+      }
+    } catch (e) {
+      $("log").textContent = "✗ " + e.message;
+    }
+  }
+
+  async function doExport() {
+    if (!current) return;
+    try {
+      $("log").textContent = "导出中…";
+      const res = await api("export?session=" + encodeURIComponent(current));
+      const body = res || {};
+      if (!body.ok) throw new Error(body.error || "导出失败");
+      const blob = new Blob([JSON.stringify(body.state, null, 2)], { type: "application/json" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = (body.session || current) + ".json";
+      a.click();
+      URL.revokeObjectURL(a.href);
+      $("log").textContent = "✓ 已导出 " + (body.session || current) + ".json";
+    } catch (e) {
+      $("log").textContent = "✗ " + e.message;
+    }
+  }
+
   $("actions").innerHTML = ACTIONS.map(([a, label]) =>
     '<button data-action="' + a + '">' + label + "</button>"
   ).join("");
@@ -243,10 +325,13 @@
     if (btn) doAction(btn.dataset.action);
   });
   $("refresh").addEventListener("click", () => load(current));
+  $("reset").addEventListener("click", doReset);
+  $("delete").addEventListener("click", doDelete);
+  $("export").addEventListener("click", doExport);
   $("session").addEventListener("change", (e) => load(e.target.value));
 
   load("");
-  timer = setInterval(() => load(current), 15000);
+  timer = setInterval(() => load(current), refreshSec * 1000);
   window.addEventListener("beforeunload", () => clearInterval(timer));
 })();
 </script>

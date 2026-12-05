@@ -1,4 +1,4 @@
-# 生理状态（AstrBot 插件 v0.2.2）
+# 生理状态（AstrBot 插件 v0.3.0）
 
 [![GitHub](https://img.shields.io/badge/GitHub-lelecz%2Fastrbot_plugin_physio-blue?logo=github)](https://github.com/lelecz/astrbot_plugin_physio)
 
@@ -48,6 +48,32 @@ cp -r astrbot_plugin_physio /path/to/AstrBot/data/plugins/
 **不需要任何 API Key，不启动服务，不连外网。** 纯本地计算。
 
 装好之后，在「人格设定」里把 `physio` 工具勾上（插件提供的工具默认要在人格里允许才会用）。
+
+## 配置
+
+插件带 `_conf_schema.json`，装好后在 AstrBot 的「插件 → 配置」里直接改，不用动源码。
+
+| 配置项 | 类型 | 默认 | 说明 |
+|---|---|---|---|
+| `enable_keyword` | 开关 | 开 | 聊天关键词自动触发动作 |
+| `enable_prompt_injection` | 开关 | 开 | 每轮把体感注入 system prompt |
+| `enable_r18` | 开关 | 开 | 允许 `intimacy` / `fill`，关掉只影响这两类 |
+| `auto_sleep` | 开关 | 开 | 按生物钟在困意足够时自动入睡 |
+| `event_history_limit` | 整数 | 40 | 每会话保留事件条数，10–200 |
+| `panel_refresh_seconds` | 整数 | 15 | 面板自动刷新周期，5–300 |
+| `timezone` | 文本 | 空 | IANA 时区名，如 `Asia/Shanghai`；空则跟随环境 |
+| `keyword_rules` | 文本 | 空 | 自定义关键词表 JSON，空则用内置表 |
+
+`keyword_rules` 的格式：
+
+```json
+[
+  {"id": "feed", "label": "投喂", "action": "eat", "cooldown": 120,
+   "words": ["喂你", "吃点东西", "来一口"]}
+]
+```
+
+解析失败会回退内置表，不会让插件起不来。
 
 ## 它做什么
 
@@ -147,7 +173,7 @@ data/plugin_data/astrbot_plugin_physio/<会话>.json
 
 ## 已知限制
 
-- **prompt 注入时机**：`on_llm_request` 在 AstrBot 注入人格**之前**执行，某些版本下身体文本可能被后写入的 persona 覆盖。如果发现模型不知道身体状态，可以在人格里手动加一句「你的身体状态在 system prompt 末尾」，或者把插件挪到更靠后的 `priority`。
+- **prompt 注入时机**：`on_llm_request` 在 AstrBot 注入人格**之前**执行，某些版本下 system prompt 里的身体文本可能被后写入的 persona 覆盖。v0.3.0 起额外把身体文本作为临时 `TextPart` 塞进 `extra_user_content_parts` 兜底；如果仍然被覆盖，可以在人格里补一句「身体状态见本轮附加内容」。
 - 关键词表写在 `physio/lexicon.py`，想加词直接改那个文件。
 
 ## 版本
@@ -159,3 +185,6 @@ data/plugin_data/astrbot_plugin_physio/<会话>.json
   流产/生产没有身体后果
 - v0.2.2：时区回退跟随系统本地时区（不再硬回退东八区，UTC 环境下不再快 8 小时）；
   自动生产从 280 天改为 266 天（40 周），并给老存档加 40 周兜底
+- v0.3.0：加 `_conf_schema.json` 配置系统（关键词、注入、R18、自动睡眠、事件条数、
+  面板刷新、时区、自定义词表）；面板加删除 / 重置 / 导出和事件时间线；
+  补上 `extra_user_content_parts` 兜底注入；加 unittest 与 GitHub Actions

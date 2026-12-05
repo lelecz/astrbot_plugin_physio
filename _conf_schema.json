@@ -1,0 +1,50 @@
+{
+  "enable_keyword": {
+    "type": "bool",
+    "description": "关键词自动反应",
+    "hint": "聊天里出现「喂你吃点东西」「摸摸头」这类话时，插件直接触发对应动作，不需要模型调用工具。",
+    "default": true
+  },
+  "enable_prompt_injection": {
+    "type": "bool",
+    "description": "每轮注入身体状态",
+    "hint": "在每轮 LLM 请求前，把当前体感追加到 system prompt。关掉后模型只能通过工具主动查询。",
+    "default": true
+  },
+  "enable_r18": {
+    "type": "bool",
+    "description": "允许亲密类动作",
+    "hint": "关闭后 intimacy / fill 会被拒绝，其余生理模拟不受影响。",
+    "default": true
+  },
+  "auto_sleep": {
+    "type": "bool",
+    "description": "到点自动入睡",
+    "hint": "按生物钟（默认 01:00–08:00）在困意足够时自动进入睡眠。",
+    "default": true
+  },
+  "event_history_limit": {
+    "type": "int",
+    "description": "事件保留条数",
+    "hint": "每个会话最多保留多少条最近事件，范围 10–200。",
+    "default": 40
+  },
+  "panel_refresh_seconds": {
+    "type": "int",
+    "description": "面板刷新间隔（秒）",
+    "hint": "WebUI 面板自动刷新周期，范围 5–300。",
+    "default": 15
+  },
+  "timezone": {
+    "type": "string",
+    "description": "时区覆盖",
+    "hint": "留空则跟随部署环境；填 Asia/Shanghai 这类 IANA 名称可固定时区。",
+    "default": ""
+  },
+  "keyword_rules": {
+    "type": "text",
+    "description": "自定义关键词表（JSON）",
+    "hint": "留空使用内置表。格式：[{\"id\":\"feed\",\"label\":\"投喂\",\"action\":\"eat\",\"cooldown\":120,\"words\":[\"喂你\",\"吃点东西\"]}]",
+    "default": ""
+  }
+}

@@ -1254,15 +1254,15 @@ def add_fluid(s: dict, amount: float, at: Optional[int] = None) -> float:
     return fl["load"] - before
 
 
-def record_event(s: dict, kind: str, tag: str = "", note: str = "", like: Optional[float] = None, at: Optional[int] = None) -> None:
+def record_event(s: dict, kind: str, tag: str = "", note: str = "", like: Optional[float] = None, at: Optional[int] = None, limit: int = 40) -> None:
     at = int(at or time.time() * 1000)
     label = EVENT_LABEL.get(kind)
     if not label:
         return
     lst = s.setdefault("events", [])
     lst.append({"t": at, "kind": kind, "label": label, "tag": str(tag)[:16], "note": str(note)[:40]})
-    if len(lst) > 40:
-        del lst[: len(lst) - 40]
+    if len(lst) > limit:
+        del lst[: len(lst) - limit]
 
     if kind in ("sense", "taste", "smell"):
         if like is None or not _finite(like):
@@ -1674,10 +1674,11 @@ def act(s: dict, kind: str, opts: Optional[dict] = None) -> dict:
         elif ek in ("eat", "drink"):
             adjust_mood(s, 2)
         lst = s.setdefault("events", [])
+        limit = int(opts.get("historyLimit") or 40)
         lst.append({"t": now, "kind": "event", "label": what[:12],
                     "tag": " ".join(applied)[:16], "note": note[:40]})
-        if len(lst) > 40:
-            del lst[: len(lst) - 40]
+        if len(lst) > limit:
+            del lst[: len(lst) - limit]
         touched("event")
         s["pain"] = pain_target_of(s, now)
         text = f"{what}（{'、'.join(applied)}）" if applied else what
@@ -1695,6 +1696,7 @@ def act(s: dict, kind: str, opts: Optional[dict] = None) -> dict:
             s, kind, tag=tag,
             note=str(opts.get("note") or opts.get("what") or "")[:40],
             like=opts.get("like"), at=now,
+            limit=int(opts.get("historyLimit") or 40),
         )
     sync_mood(s)
     s["updated"] = now

@@ -20,6 +20,11 @@ from astrbot.api.event import AstrMessageEvent, filter
 from astrbot.api.star import Context, Star, register
 
 try:
+    from astrbot.api import AstrBotConfig
+except Exception:  # pragma: no cover
+    AstrBotConfig = dict  # type: ignore
+
+try:
     from astrbot.api.web import json_response, request as web_request
 except Exception:  # pragma: no cover
     json_response = None
@@ -34,7 +39,7 @@ from .physio.engine import act, describe, fresh, load, prompt_text, save, tick
 from .physio.lexicon import DEFAULT_RULES, match_rules
 
 PLUGIN_NAME = "astrbot_plugin_physio"
-VERSION = "0.2.2"
+VERSION = "0.3.0"
 
 
 def _data_dir() -> str:
@@ -56,16 +61,116 @@ def _session_key(event: AstrMessageEvent) -> str:
     return "default"
 
 
+def _tz_offset_min(name: str) -> Optional[int]:
+    """把 IANA 时区名转成 UTC−本地 的分钟数；失败返回 None。"""
+    try:
+        import zoneinfo
+        from datetime import datetime
+
+        off = datetime.now(zoneinfo.ZoneInfo(name)).utcoffset()
+        if off is not None:
+            return -int(off.total_seconds() // 60)
+    except Exception:
+        return None
+    return None
+
+
 @register(PLUGIN_NAME, "白龙娘", "给机器人一副真的身体：饱食、水分、精力、情绪、体温、疼痛、周期", VERSION)
 class PhysioPlugin(Star):
-    def __init__(self, context: Context):
+    def __init__(self, context: Context, config: "AstrBotConfig" = None):
         super().__init__(context)
+        self.config = config if config is not None else {}
         self._dir = _data_dir()
         self._states: dict[str, dict] = {}
         self._last_hits: dict[str, dict] = {}
         self._last_text: dict[str, str] = {}
         logger.info(f"[physio] 数据目录 {self._dir}")
         self._register_web_apis(context)
+
+    # ── 配置读取 ──────────────────────────────────────────
+
+    def _cfg(self, key: str, default):
+        cfg = getattr(self, "config", None)
+        if cfg is None:
+            return default
+        try:
+            v = cfg.get(key, default)
+        except Exception:
+            return default
+        return default if v is None else v
+
+    def _cfg_bool(self, key: str, default: bool = True) -> bool:
+        v = self._cfg(key, default)
+        if isinstance(v, bool):
+            return v
+        if isinstance(v, str):
+            return v.strip().lower() in ("1", "true", "yes", "on")
+        return bool(v)
+
+    def _cfg_int(self, key: str, default: int, lo: Optional[int] = None, hi: Optional[int] = None) -> int:
+        try:
+            v = int(self._cfg(key, default))
+        except Exception:
+            v = default
+        if lo is not None:
+            v = max(lo, v)
+        if hi is not None:
+            v = min(hi, v)
+        return v
+
+    def _cfg_str(self, key: str, default: str = "") -> str:
+        v = self._cfg(key, default)
+        return str(v).strip() if v is not None else default
+
+    def _apply_config(self, s: dict) -> None:
+        clock = s.setdefault("clock", {})
+        tz = self._cfg_str("timezone", "")
+        if tz:
+            off = _tz_offset_min(tz)
+            if off is not None:
+                clock["tzOffsetMinutes"] = off
+        clock["auto"] = self._cfg_bool("auto_sleep", True)
+
+    def _history_limit(self) -> int:
+        return self._cfg_int("event_history_limit", 40, 10, 200)
+
+    def _r18(self) -> bool:
+        return self._cfg_bool("enable_r18", True)
+
+    def _rules(self) -> list:
+        raw = self._cfg_str("keyword_rules", "")
+        if not raw:
+            return DEFAULT_RULES
+        try:
+            data = json.loads(raw)
+        except Exception:
+            logger.warning("[physio] keyword_rules 不是合法 JSON，回退内置关键词表")
+            return DEFAULT_RULES
+        if not isinstance(data, list):
+            return DEFAULT_RULES
+        out = []
+        for r in data:
+            if not isinstance(r, dict):
+                continue
+            action = str(r.get("action") or "").strip()
+            words = r.get("words")
+            if not action or not isinstance(words, list):
+                continue
+            clean = [str(w).strip() for w in words if str(w).strip()]
+            if not clean:
+                continue
+            try:
+                cooldown = int(r.get("cooldown") or 60)
+            except Exception:
+                cooldown = 60
+            out.append({
+                "id": str(r.get("id") or action),
+                "label": str(r.get("label") or action),
+                "action": action,
+                "cooldown": max(0, cooldown),
+                "words": clean,
+            })
+        return out or DEFAULT_RULES
 
     # ── 状态存取 ──────────────────────────────────────────
 
@@ -79,6 +184,7 @@ class PhysioPlugin(Star):
         if s is None:
             s = load(self._file(key))
             self._states[key] = s
+        self._apply_config(s)
         return s
 
     def _persist(self, event: AstrMessageEvent) -> None:
@@ -103,6 +209,15 @@ class PhysioPlugin(Star):
             context.register_web_api(
                 f"/{PLUGIN_NAME}/sessions", self.api_sessions, ["GET"], "列出会话"
             )
+            context.register_web_api(
+                f"/{PLUGIN_NAME}/session", self.api_delete_session, ["DELETE"], "删除会话"
+            )
+            context.register_web_api(
+                f"/{PLUGIN_NAME}/reset", self.api_reset, ["POST"], "重置会话"
+            )
+            context.register_web_api(
+                f"/{PLUGIN_NAME}/export", self.api_export, ["GET"], "导出会话"
+            )
         except Exception as e:  # noqa: BLE001
             logger.warning(f"[physio] 注册 Web API 失败: {e}")
 
@@ -121,12 +236,17 @@ class PhysioPlugin(Star):
         if s is None:
             s = load(self._file(key))
             self._states[key] = s
+        self._apply_config(s)
         now = int(time.time() * 1000)
         tick(s, now)
         d = describe(s, now)
         n = d["数值"]
         return {
             "session": key,
+            "config": {
+                "refreshSeconds": self._cfg_int("panel_refresh_seconds", 15, 5, 300),
+                "enableR18": self._r18(),
+            },
             "clock": d["clock"],
             "asleep": d["asleep"],
             "headline": d["headline"],
@@ -142,6 +262,7 @@ class PhysioPlugin(Star):
             "painSources": d["painSources"],
             "fluid": d["fluid"],
             "intimacy": d["intimacy"],
+            "events": list(reversed(s.get("events") or []))[:20],
             "values": {k: (round(v, 1) if k == "temp" else v) for k, v in n.items()},
             "words": d["词"],
         }
@@ -165,6 +286,63 @@ class PhysioPlugin(Star):
     async def api_sessions(self, **kwargs):
         return {"ok": True, "sessions": self._sessions()}
 
+    def _key_of(self, session: str) -> str:
+        return os.path.basename(self._file(session))[:-5]
+
+    async def api_delete_session(self, **kwargs):
+        try:
+            session = ""
+            if web_request is not None:
+                session = web_request.query.get("session", "") or ""
+            if not session:
+                return {"ok": False, "error": "缺少 session"}
+            key = self._key_of(session)
+            self._states.pop(key, None)
+            path = self._file(key)
+            for p in (path, path + ".bak"):
+                if os.path.exists(p):
+                    os.remove(p)
+            return {"ok": True, "message": f"已删除 {key}", "sessions": self._sessions()}
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"[physio] 删除会话失败: {e}")
+            return {"ok": False, "error": str(e)}
+
+    async def api_reset(self, **kwargs):
+        try:
+            payload = {}
+            if web_request is not None:
+                payload = await web_request.json(default={}) or {}
+            session = str(payload.get("session") or "")
+            if not session:
+                return {"ok": False, "error": "缺少 session"}
+            key = self._key_of(session)
+            s = fresh(int(time.time() * 1000))
+            self._apply_config(s)
+            self._states[key] = s
+            r = save(self._file(key), s)
+            if not r.get("ok"):
+                return {"ok": False, "error": r.get("error")}
+            return {"ok": True, "message": f"已重置 {key}", "data": self._snapshot(key)}
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"[physio] 重置会话失败: {e}")
+            return {"ok": False, "error": str(e)}
+
+    async def api_export(self, **kwargs):
+        try:
+            session = ""
+            if web_request is not None:
+                session = web_request.query.get("session", "") or ""
+            if not session:
+                return {"ok": False, "error": "缺少 session"}
+            key = self._key_of(session)
+            s = self._states.get(key)
+            if s is None:
+                s = load(self._file(key))
+            return {"ok": True, "session": key, "state": s}
+        except Exception as e:  # noqa: BLE001
+            logger.warning(f"[physio] 导出会话失败: {e}")
+            return {"ok": False, "error": str(e)}
+
     async def api_act(self, **kwargs):
         try:
             payload = {}
@@ -172,13 +350,17 @@ class PhysioPlugin(Star):
                 payload = await web_request.json(default={}) or {}
             session = str(payload.get("session") or "default")
             action = str(payload.get("action") or "status")
+            if action in ("intimacy", "fill") and not self._r18():
+                return {"ok": False, "error": "亲密类动作已被插件配置关闭"}
             s = self._states.get(session)
             if s is None:
                 s = load(self._file(session))
                 self._states[session] = s
+            self._apply_config(s)
             now = int(time.time() * 1000)
             opts = {
                 "now": now,
+                "historyLimit": self._history_limit(),
                 "note": payload.get("note") or "",
                 "what": payload.get("what") or "",
                 "eventKind": payload.get("kind") or "",
@@ -217,16 +399,28 @@ class PhysioPlugin(Star):
 
     @filter.on_llm_request()
     async def inject_body(self, event: AstrMessageEvent, req: "ProviderRequest"):
+        if not self._cfg_bool("enable_prompt_injection", True):
+            return
         try:
             s = self._state(event)
             tick(s, int(time.time() * 1000))
             text = prompt_text(s, int(time.time() * 1000))
             base = getattr(req, "system_prompt", "") or ""
             req.system_prompt = (base + "\n\n" + text) if base else text
-            # 有些版本 on_llm_request 之后还会被人格覆盖，额外塞一份到用户内容里兜底
+            # 有些版本 on_llm_request 之后还会被人格覆盖，额外塞一份到用户内容里兜底。
+            # 用临时 TextPart，不写进会话历史；旧版没有这个字段就跳过。
             parts = getattr(req, "extra_user_content_parts", None)
             if isinstance(parts, list):
-                pass
+                try:
+                    from astrbot.core.agent.message import TextPart
+
+                    part = TextPart(text=text)
+                    mark = getattr(part, "mark_as_temp", None)
+                    if callable(mark):
+                        part = mark()
+                    parts.append(part)
+                except Exception:
+                    pass
             self._persist(event)
         except Exception as e:  # noqa: BLE001
             logger.warning(f"[physio] 注入身体失败: {e}")
@@ -235,6 +429,8 @@ class PhysioPlugin(Star):
 
     @filter.event_message_type(filter.EventMessageType.ALL)
     async def on_message(self, event: AstrMessageEvent):
+        if not self._cfg_bool("enable_keyword", True):
+            return
         try:
             text = getattr(event, "message_str", "") or ""
             if not text:
@@ -245,7 +441,7 @@ class PhysioPlugin(Star):
             self._last_text[key] = text
 
             now = int(time.time() * 1000)
-            hits = match_rules(text, DEFAULT_RULES, now, self._last_hits.setdefault(key, {}))
+            hits = match_rules(text, self._rules(), now, self._last_hits.setdefault(key, {}))
             if not hits:
                 return
             s = self._state(event)
@@ -312,6 +508,9 @@ class PhysioPlugin(Star):
         s = self._state(event)
         now = int(time.time() * 1000)
 
+        if action in ("intimacy", "fill") and not self._r18():
+            return "亲密类动作已被插件配置关闭。"
+
         if action == "status":
             tick(s, now)
             self._persist(event)
@@ -332,6 +531,7 @@ class PhysioPlugin(Star):
 
         opts = {
             "now": now,
+            "historyLimit": self._history_limit(),
             "note": note,
             "what": what,
             "changes": changes if isinstance(changes, dict) else None,
