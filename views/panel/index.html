@@ -131,7 +131,22 @@
 
 <script>
 (function () {
-  const bridge = window.AstrBotPluginView || window.AstrBotPluginPage || null;
+  // bridge-sdk.js 在 </body> 前注入，晚于这段脚本执行，不能在这里直接取。
+  let bridgePromise = null;
+  function bridgeReady() {
+    if (bridgePromise) return bridgePromise;
+    bridgePromise = new Promise((resolve) => {
+      const started = Date.now();
+      const tick = () => {
+        const b = window.AstrBotPluginView || window.AstrBotPluginPage || null;
+        if (b) return resolve(b);
+        if (Date.now() - started >= 5000) return resolve(null);
+        setTimeout(tick, 50);
+      };
+      tick();
+    });
+    return bridgePromise;
+  }
   const $ = (id) => document.getElementById(id);
   let current = "";
   let timer = null;
@@ -172,6 +187,7 @@
   async function api(path, opts) {
     opts = opts || {};
     const method = (opts.method || "GET").toUpperCase();
+    const bridge = await bridgeReady();
     if (bridge && typeof bridge.apiGet === "function") {
       if (method === "POST") return bridge.apiPost(path, opts.body || {});
       if (method === "DELETE" && typeof bridge.apiDelete === "function") return bridge.apiDelete(path);
