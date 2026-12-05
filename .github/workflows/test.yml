@@ -12,9 +12,10 @@ jobs:
       matrix:
         python-version: ["3.10", "3.12"]
     steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
+      # 仓库是 SHA-256 对象格式，actions/checkout 默认按 SHA-1 初始化会冲突，
+      # 直接用 git clone 让客户端和服务端协商对象格式。
+      - name: Checkout
+        run: git clone --depth=1 "https://github.com/${{ github.repository }}.git" .
 
       - uses: actions/setup-python@v5
         with:
