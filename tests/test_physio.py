@@ -279,6 +279,13 @@ class KeywordTests(unittest.TestCase):
         self.assertEqual(rules[0]["words"], ["吃点", "来一口"])
         self.assertEqual(rules[0]["cooldown"], 10)
 
+    def test_zero_cooldown_kept(self):
+        raw = json.dumps([{
+            "id": "snack", "action": "eat", "cooldown": 0, "words": ["吃点"],
+        }], ensure_ascii=False)
+        p = m.PhysioPlugin(m.Context(), {"keyword_rules": raw})
+        self.assertEqual(p._rules()[0]["cooldown"], 0)
+
     def test_bad_json_falls_back(self):
         p = m.PhysioPlugin(m.Context(), {"keyword_rules": "{not json"})
         self.assertEqual(p._rules(), m.DEFAULT_RULES)
@@ -286,6 +293,151 @@ class KeywordTests(unittest.TestCase):
     def test_empty_uses_default(self):
         p = m.PhysioPlugin(m.Context(), {})
         self.assertEqual(p._rules(), m.DEFAULT_RULES)
+
+    def test_keyword_r18_blocked(self):
+        class Ev:
+            unified_msg_origin = "kw_r18"
+            message_str = "灌满"
+
+        raw = json.dumps([{
+            "id": "fill", "label": "灌满", "action": "fill",
+            "cooldown": 0, "words": ["灌满"],
+        }], ensure_ascii=False)
+        p = m.PhysioPlugin(m.Context(), {
+            "enable_keyword": True, "enable_r18": False, "keyword_rules": raw,
+        })
+        p._dir = tempfile.mkdtemp(prefix="physio_kw_r18_")
+        p._states["kw_r18"] = fresh()
+        asyncio.run(p.on_message(Ev()))
+        self.assertEqual(p._states["kw_r18"]["fluid"]["load"], 0)
+
+    def test_keyword_history_limit(self):
+        class Ev:
+            unified_msg_origin = "kw_hist"
+            message_str = "摸摸"
+
+        raw = json.dumps([{
+            "id": "pet", "label": "摸头", "action": "pet",
+            "cooldown": 0, "words": ["摸摸"],
+        }], ensure_ascii=False)
+        p = m.PhysioPlugin(m.Context(), {
+            "enable_keyword": True, "enable_r18": True,
+            "event_history_limit": 10, "keyword_rules": raw,
+        })
+        p._dir = tempfile.mkdtemp(prefix="physio_kw_hist_")
+        p._states["kw_hist"] = fresh()
+        for _ in range(15):
+            p._last_text.clear()
+            p._last_hits.clear()
+            asyncio.run(p.on_message(Ev()))
+        self.assertLessEqual(len(p._states["kw_hist"]["events"]), 10)
+
+
+class AutoSleepTests(unittest.TestCase):
+    def test_manual_clock_not_overridden(self):
+        p = m.PhysioPlugin(m.Context(), {"auto_sleep": True})
+        s = fresh()
+        p._apply_config(s)
+        self.assertTrue(s["clock"]["auto"])
+
+        s["clock"]["auto"] = False  # 模拟 clock 动作手动关闭
+        p._apply_config(s)
+        self.assertFalse(s["clock"]["auto"])
+
+        p.config["auto_sleep"] = False  # 配置变了才允许覆盖
+        p._apply_config(s)
+        self.assertFalse(s["clock"]["auto"])
+
+        p.config["auto_sleep"] = True
+        p._apply_config(s)
+        self.assertTrue(s["clock"]["auto"])
+
+
+class ExportRedactionTests(unittest.TestCase):
+    def setUp(self):
+        self._old_req = m.web_request
+
+    def tearDown(self):
+        m.web_request = self._old_req
+
+    def test_export_redacted_when_r18_off(self):
+        p = m.PhysioPlugin(m.Context(), {"enable_r18": False})
+        p._dir = tempfile.mkdtemp(prefix="physio_exp_")
+        s = fresh()
+        s["fluid"] = {"load": 60.0, "cap": 200.0, "at": None, "total": 1}
+        s["intimacy"] = {"count": 3}
+        p._states["s1"] = s
+        m.web_request = _Req(query={"session": "s1"})
+        r = asyncio.run(p.api_export())
+        self.assertTrue(r.get("ok"))
+        self.assertTrue(r.get("redacted"))
+        self.assertNotIn("fluid", r["state"])
+        self.assertNotIn("intimacy", r["state"])
+
+    def test_export_redacts_events_and_senses(self):
+        p = m.PhysioPlugin(m.Context(), {"enable_r18": False})
+        p._dir = tempfile.mkdtemp(prefix="physio_exp3_")
+        s = fresh()
+        s["events"] = [
+            {"t": 1, "kind": "fill", "label": "灌进来一些", "tag": "", "note": ""},
+            {"t": 2, "kind": "eat", "label": "吃东西", "tag": "", "note": ""},
+        ]
+        s["senses"] = {
+            "log": [{"what": "味道", "at": 1}],
+            "env": {"what": "香水", "smell": "甜", "at": 1},
+        }
+        p._states["e1"] = s
+        m.web_request = _Req(query={"session": "e1"})
+        r = asyncio.run(p.api_export())
+        self.assertTrue(r.get("redacted"))
+        self.assertEqual([e["kind"] for e in r["state"]["events"]], ["eat"])
+        self.assertEqual(r["state"]["senses"]["log"], [])
+        self.assertEqual(r["state"]["senses"]["env"]["what"], "")
+        self.assertEqual(r["state"]["senses"]["env"]["smell"], "")
+
+    def test_export_full_when_r18_on(self):
+        p = m.PhysioPlugin(m.Context(), {"enable_r18": True})
+        p._dir = tempfile.mkdtemp(prefix="physio_exp2_")
+        s = fresh()
+        s["fluid"] = {"load": 60.0, "cap": 200.0, "at": None, "total": 1}
+        p._states["s1"] = s
+        m.web_request = _Req(query={"session": "s1"})
+        r = asyncio.run(p.api_export())
+        self.assertTrue(r.get("ok"))
+        self.assertFalse(r.get("redacted"))
+        self.assertIn("fluid", r["state"])
+
+
+class SnapshotRedactionTests(unittest.TestCase):
+    def test_state_redacted_when_r18_off(self):
+        p = m.PhysioPlugin(m.Context(), {"enable_r18": False})
+        p._dir = tempfile.mkdtemp(prefix="physio_snap_")
+        s = fresh()
+        s["intimacy"] = {"count": 2}
+        s["fluid"] = {"load": 50.0, "cap": 200.0, "at": None, "total": 1}
+        s["events"] = [
+            {"t": 1, "kind": "intimacy", "label": "亲密", "tag": "", "note": ""},
+            {"t": 2, "kind": "eat", "label": "吃东西", "tag": "", "note": ""},
+        ]
+        p._states["snap"] = s
+        data = p._snapshot("snap")
+        self.assertNotIn("intimacy", data)
+        self.assertNotIn("fluid", data)
+        self.assertNotIn("arousal", data["values"])
+        self.assertNotIn("libido", data["values"])
+        self.assertNotIn("tender", data["values"])
+        self.assertTrue(data.get("redacted"))
+        self.assertEqual([e["kind"] for e in data["events"]], ["eat"])
+
+    def test_state_full_when_r18_on(self):
+        p = m.PhysioPlugin(m.Context(), {"enable_r18": True})
+        p._dir = tempfile.mkdtemp(prefix="physio_snap2_")
+        p._states["snap"] = fresh()
+        data = p._snapshot("snap")
+        self.assertIn("intimacy", data)
+        self.assertIn("fluid", data)
+        self.assertIn("arousal", data["values"])
+        self.assertFalse(data.get("redacted", False))
 
 
 class PanelTests(unittest.TestCase):

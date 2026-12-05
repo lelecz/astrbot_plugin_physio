@@ -38,6 +38,12 @@ except Exception:  # pragma: no cover
 from .physio.engine import act, describe, fresh, load, prompt_text, save, tick
 from .physio.lexicon import DEFAULT_RULES, match_rules
 
+# R18 关闭时从 state / 面板快照里剔除的字段。
+R18_KEYS = ("intimacy", "fluid", "stage", "stageAt", "peakAt", "overPeak",
+            "arousal", "libido", "tender")
+# R18 关闭时从事件流里过滤掉的 kind。
+R18_EVENT_KINDS = {"intimacy", "fill", "clean", "sense", "taste", "smell", "heat"}
+
 PLUGIN_NAME = "astrbot_plugin_physio"
 VERSION = "0.3.0"
 
@@ -129,7 +135,11 @@ class PhysioPlugin(Star):
             off = _tz_offset_min(tz)
             if off is not None:
                 clock["tzOffsetMinutes"] = off
-        clock["auto"] = self._cfg_bool("auto_sleep", True)
+        # 只有配置值变化时才覆盖，避免把 clock 动作手动关掉的生物钟又打开。
+        cur = self._cfg_bool("auto_sleep", True)
+        if clock.get("autoFromConfig") != cur:
+            clock["auto"] = cur
+            clock["autoFromConfig"] = cur
 
     def _history_limit(self) -> int:
         return self._cfg_int("event_history_limit", 40, 10, 200)
@@ -159,10 +169,14 @@ class PhysioPlugin(Star):
             clean = [str(w).strip() for w in words if str(w).strip()]
             if not clean:
                 continue
-            try:
-                cooldown = int(r.get("cooldown") or 60)
-            except Exception:
+            raw_cd = r.get("cooldown")
+            if raw_cd is None or raw_cd == "":
                 cooldown = 60
+            else:
+                try:
+                    cooldown = int(raw_cd)
+                except Exception:
+                    cooldown = 60
             out.append({
                 "id": str(r.get("id") or action),
                 "label": str(r.get("label") or action),
@@ -231,6 +245,36 @@ class PhysioPlugin(Star):
             pass
         return sorted(out)
 
+    def _redact_state(self, s: dict) -> dict:
+        """R18 关闭时给整份 state 做脱敏副本，供导出使用。"""
+        out = dict(s)
+        for k in R18_KEYS:
+            out.pop(k, None)
+        evs = s.get("events") or []
+        out["events"] = [e for e in evs if e.get("kind") not in R18_EVENT_KINDS]
+        senses = dict(s.get("senses") or {})
+        senses["log"] = []
+        env = dict(senses.get("env") or {})
+        env["what"] = ""
+        env["smell"] = ""
+        senses["env"] = env
+        out["senses"] = senses
+        return out
+
+    def _redact_snapshot(self, data: dict) -> dict:
+        """R18 关闭时给面板快照做脱敏，保证 /state 也不泄露亲密状态。"""
+        out = dict(data)
+        out.pop("fluid", None)
+        out.pop("intimacy", None)
+        vals = dict(out.get("values") or {})
+        for k in ("arousal", "libido", "tender"):
+            vals.pop(k, None)
+        out["values"] = vals
+        out["events"] = [e for e in (out.get("events") or [])
+                         if e.get("kind") not in R18_EVENT_KINDS]
+        out["redacted"] = True
+        return out
+
     def _snapshot(self, key: str) -> dict:
         s = self._states.get(key)
         if s is None:
@@ -241,7 +285,7 @@ class PhysioPlugin(Star):
         tick(s, now)
         d = describe(s, now)
         n = d["数值"]
-        return {
+        data = {
             "session": key,
             "config": {
                 "refreshSeconds": self._cfg_int("panel_refresh_seconds", 15, 5, 300),
@@ -266,6 +310,9 @@ class PhysioPlugin(Star):
             "values": {k: (round(v, 1) if k == "temp" else v) for k, v in n.items()},
             "words": d["词"],
         }
+        if not self._r18():
+            data = self._redact_snapshot(data)
+        return data
 
     async def api_state(self, **kwargs):
         try:
@@ -338,7 +385,12 @@ class PhysioPlugin(Star):
             s = self._states.get(key)
             if s is None:
                 s = load(self._file(key))
-            return {"ok": True, "session": key, "state": s}
+            state = s
+            redacted = False
+            if not self._r18():
+                state = self._redact_state(s)
+                redacted = True
+            return {"ok": True, "session": key, "state": state, "redacted": redacted}
         except Exception as e:  # noqa: BLE001
             logger.warning(f"[physio] 导出会话失败: {e}")
             return {"ok": False, "error": str(e)}
@@ -449,7 +501,13 @@ class PhysioPlugin(Star):
                 if hit["cooled"]:
                     continue
                 rule = hit["rule"]
-                r = act(s, rule["action"], {"now": now, "source": "keyword"})
+                if rule["action"] in ("intimacy", "fill") and not self._r18():
+                    continue
+                r = act(s, rule["action"], {
+                    "now": now,
+                    "historyLimit": self._history_limit(),
+                    "source": "keyword",
+                })
                 if r.get("ok") is False:
                     continue
                 self._last_hits[key][rule["id"]] = now
