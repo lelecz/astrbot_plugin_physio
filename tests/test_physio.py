@@ -415,9 +415,13 @@ class SnapshotRedactionTests(unittest.TestCase):
         s = fresh()
         s["intimacy"] = {"count": 2}
         s["fluid"] = {"load": 50.0, "cap": 200.0, "at": None, "total": 1}
+        s["arousal"] = 95.0
+        s["libido"] = 90.0
+        s["tender"] = 60.0
+        s["stage"] = 2
         s["events"] = [
             {"t": 1, "kind": "intimacy", "label": "亲密", "tag": "", "note": ""},
-            {"t": 2, "kind": "eat", "label": "吃东西", "tag": "", "note": ""},
+            {"t": 2, "kind": "eat", "label": "吃东西", "tag": "", "note": "一碗面"},
         ]
         p._states["snap"] = s
         data = p._snapshot("snap")
@@ -426,6 +430,11 @@ class SnapshotRedactionTests(unittest.TestCase):
         self.assertNotIn("arousal", data["values"])
         self.assertNotIn("libido", data["values"])
         self.assertNotIn("tender", data["values"])
+        self.assertNotIn("arousal", data["words"])
+        self.assertNotIn("libido", data["words"])
+        self.assertNotIn("tender", data["words"])
+        self.assertNotIn("身上烫得发慌", data["headline"])
+        self.assertNotIn("身上烫得发慌", data["feels"])
         self.assertTrue(data.get("redacted"))
         self.assertEqual([e["kind"] for e in data["events"]], ["eat"])
 
@@ -438,6 +447,44 @@ class SnapshotRedactionTests(unittest.TestCase):
         self.assertIn("fluid", data)
         self.assertIn("arousal", data["values"])
         self.assertFalse(data.get("redacted", False))
+
+    def test_describe_r18_off_strips_text(self):
+        from physio.engine import describe
+
+        s = fresh()
+        s["arousal"] = 95.0
+        s["libido"] = 90.0
+        s["tender"] = 60.0
+        s["stage"] = 2
+        s["fluid"] = {"load": 150.0, "cap": 200.0, "at": None, "total": 1}
+        d = describe(s, r18=False)
+        for k in ("arousal", "libido", "tender"):
+            self.assertNotIn(k, d["词"])
+        self.assertNotIn("身上烫得发慌", d["feels"])
+        self.assertNotIn("里面胀得发酸", d["feels"])
+
+    def test_prompt_text_r18_off(self):
+        from physio.engine import prompt_text
+
+        s = fresh()
+        s["arousal"] = 95.0
+        s["stage"] = 2
+        s["fluid"] = {"load": 150.0, "cap": 200.0, "at": None, "total": 1}
+        text = prompt_text(s, r18=False)
+        self.assertNotIn("亲密：", text)
+        self.assertNotIn("身体里：", text)
+        self.assertNotIn("stage=…", text)
+
+    def test_event_note_redacted_for_free_kind(self):
+        p = m.PhysioPlugin(m.Context(), {"enable_r18": False})
+        s = fresh()
+        s["events"] = [
+            {"t": 1, "kind": "other", "label": "其他", "tag": "", "note": "灌满了"},
+            {"t": 2, "kind": "eat", "label": "吃东西", "tag": "", "note": "一碗面"},
+        ]
+        r = p._redact_state(s)
+        self.assertEqual(r["events"][0]["note"], "")
+        self.assertEqual(r["events"][1]["note"], "一碗面")
 
 
 class PanelTests(unittest.TestCase):

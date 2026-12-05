@@ -1,4 +1,4 @@
-# 生理状态（AstrBot 插件 v0.3.0）
+# 生理状态（AstrBot 插件 v0.3.0rc1）
 
 [![GitHub](https://img.shields.io/badge/GitHub-lelecz%2Fastrbot_plugin_physio-blue?logo=github)](https://github.com/lelecz/astrbot_plugin_physio)
 

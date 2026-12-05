@@ -43,9 +43,15 @@ R18_KEYS = ("intimacy", "fluid", "stage", "stageAt", "peakAt", "overPeak",
             "arousal", "libido", "tender")
 # R18 关闭时从事件流里过滤掉的 kind。
 R18_EVENT_KINDS = {"intimacy", "fill", "clean", "sense", "taste", "smell", "heat"}
+# 这些 kind 的 note 是自由文本也相对安全，其余 kind 的 note 在 R18 关闭时清空。
+SAFE_NOTE_KINDS = {
+    "eat", "drink", "coffee", "sleep", "wake", "keep_sleeping", "relax", "pet",
+    "praise", "scold", "painkiller", "period", "protect", "test", "conceive",
+    "birth", "medicine", "activity", "toilet", "env", "clock", "set",
+}
 
 PLUGIN_NAME = "astrbot_plugin_physio"
-VERSION = "0.3.0"
+VERSION = "0.3.0rc1"
 
 
 def _data_dir() -> str:
@@ -245,13 +251,23 @@ class PhysioPlugin(Star):
             pass
         return sorted(out)
 
+    def _redact_events(self, evs) -> list:
+        out = []
+        for e in evs or []:
+            if e.get("kind") in R18_EVENT_KINDS:
+                continue
+            e = dict(e)
+            if e.get("kind") not in SAFE_NOTE_KINDS:
+                e["note"] = ""
+            out.append(e)
+        return out
+
     def _redact_state(self, s: dict) -> dict:
         """R18 关闭时给整份 state 做脱敏副本，供导出使用。"""
         out = dict(s)
         for k in R18_KEYS:
             out.pop(k, None)
-        evs = s.get("events") or []
-        out["events"] = [e for e in evs if e.get("kind") not in R18_EVENT_KINDS]
+        out["events"] = self._redact_events(s.get("events"))
         senses = dict(s.get("senses") or {})
         senses["log"] = []
         env = dict(senses.get("env") or {})
@@ -270,8 +286,11 @@ class PhysioPlugin(Star):
         for k in ("arousal", "libido", "tender"):
             vals.pop(k, None)
         out["values"] = vals
-        out["events"] = [e for e in (out.get("events") or [])
-                         if e.get("kind") not in R18_EVENT_KINDS]
+        ws = dict(out.get("words") or {})
+        for k in ("arousal", "libido", "tender"):
+            ws.pop(k, None)
+        out["words"] = ws
+        out["events"] = self._redact_events(out.get("events"))
         out["redacted"] = True
         return out
 
@@ -283,7 +302,7 @@ class PhysioPlugin(Star):
         self._apply_config(s)
         now = int(time.time() * 1000)
         tick(s, now)
-        d = describe(s, now)
+        d = describe(s, now, r18=self._r18())
         n = d["数值"]
         data = {
             "session": key,
@@ -456,7 +475,7 @@ class PhysioPlugin(Star):
         try:
             s = self._state(event)
             tick(s, int(time.time() * 1000))
-            text = prompt_text(s, int(time.time() * 1000))
+            text = prompt_text(s, int(time.time() * 1000), r18=self._r18())
             base = getattr(req, "system_prompt", "") or ""
             req.system_prompt = (base + "\n\n" + text) if base else text
             # 有些版本 on_llm_request 之后还会被人格覆盖，额外塞一份到用户内容里兜底。
@@ -572,7 +591,7 @@ class PhysioPlugin(Star):
         if action == "status":
             tick(s, now)
             self._persist(event)
-            d = describe(s, now)
+            d = describe(s, now, r18=self._r18())
             n = d["数值"]
             return (
                 f"{d['headline']}。体温 {n['temp']}°C（{d['词']['temp']}）· 压力 {n['stress']}"
@@ -611,7 +630,7 @@ class PhysioPlugin(Star):
         self._persist(event)
         if r.get("ok") is False:
             return r.get("text") or "没做成"
-        d = describe(s, now)
+        d = describe(s, now, r18=self._r18())
         return f"{r.get('text')}。现在：{d['headline']}"
 
     # ── 收尾 ──────────────────────────────────────────────

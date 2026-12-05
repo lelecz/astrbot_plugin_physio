@@ -1727,7 +1727,7 @@ def _tz_text(tz: int) -> str:
     return f"UTC{sign}{a // 60:02d}:{a % 60:02d}"
 
 
-def describe(s: dict, now: Optional[int] = None) -> dict:
+def describe(s: dict, now: Optional[int] = None, r18: bool = True) -> dict:
     now = int(now or time.time() * 1000)
     cfg = clock_cfg(s)
     tz = cfg["tz"]
@@ -1745,6 +1745,9 @@ def describe(s: dict, now: Optional[int] = None) -> dict:
     st = rnd(s["stress"])
     words["stress"] = ("快撑不住了" if st >= 81 else "压力大" if st >= 61
                        else "有点紧绷" if st >= 41 else "还好" if st >= 21 else "很松快")
+    if not r18:
+        for k in ("tender", "libido", "arousal"):
+            words.pop(k, None)
 
     feels = []
     if _num(s["sat"]) < 25: feels.append("肚子在叫")
@@ -1774,10 +1777,10 @@ def describe(s: dict, now: Optional[int] = None) -> dict:
     if _num(s["anger"]) >= 55: feels.append("火气还没消")
     if _num(s["sadness"]) >= 55: feels.append("胸口压着委屈")
     if _num(s["sat"]) > 88: feels.append("撑得只想躺着")
-    if _num(s["arousal"]) > 88 and int(_num(s.get("stage"))) > 0: feels.append("身上烫得发慌")
+    if r18 and _num(s["arousal"]) > 88 and int(_num(s.get("stage"))) > 0: feels.append("身上烫得发慌")
     fl = s.get("fluid") or {}
     fpct = _num(fl.get("load")) / max(1, _num(fl.get("cap"), 200)) * 100
-    if fpct >= 60: feels.append("里面胀得发酸")
+    if r18 and fpct >= 60: feels.append("里面胀得发酸")
     if not feels and _num(s["energy"]) > 80 and _num(s["drowsy"]) < 25: feels.append("身上很有劲")
     feels_text = "；".join(feels) + "。" if feels else "没什么特别的感觉。"
 
@@ -1880,9 +1883,9 @@ def describe(s: dict, now: Optional[int] = None) -> dict:
     }
 
 
-def prompt_text(s: dict, now: Optional[int] = None) -> str:
+def prompt_text(s: dict, now: Optional[int] = None, r18: bool = True) -> str:
     now = int(now or time.time() * 1000)
-    d = describe(s, now)
+    d = describe(s, now, r18)
     n = d["数值"]
 
     mood_bits = []
@@ -1928,30 +1931,31 @@ def prompt_text(s: dict, now: Optional[int] = None) -> str:
             "偏沉就话短、带刺、懒得接，但别装没事，也别把账记成数字念出来。"
         )
     lines.append(f"生殖：{d['cycleLine']}。{d['cycleExtra']}。")
-    it = d["intimacy"]
-    if it["stage"] > 0:
-        seg = f"亲密：现在在「{it['stageWord']}」（{it['stageDesc']}）"
-        if it["stageTiming"]:
-            seg += f"· 这一步已 {it['stageTiming']}"
-        if it["protected"] is not None:
-            seg += " · 这一回做了措施" if it["protected"] else " · 这一回没措施"
-        lines.append(seg + "。")
-    elif n["arousal"] >= 45:
-        lines.append("亲密：没在推进，身上还有点热，散一会儿就下去了。")
-    if d["fluid"]["pct"] >= 8:
-        lines.append(
-            f"身体里：{d['fluid']['word']}（{d['fluid']['line']}），会慢慢自己吸收掉。"
-            "这是真有的事：会胀、会往下淌、坐着会想起来；"
-            "要处理就调 physio(action=\"clean\")，别人又给了就 action=\"fill\"。别报数字，用身体的话说。"
-        )
-    senv = d["senses"].get("env") or {}
-    if senv.get("what"):
-        lines.append(f"身边的气味：{senv.get('smell') or senv['what']}（{ago(now, senv.get('at'))}）。")
-    logs = d["senses"].get("log") or []
-    if logs:
-        lines.append("最近尝到/闻到：" + "；".join(
-            f"{e.get('what')}（{e.get('line') or '无细节'}，{ago(now, e.get('at'))}）" for e in logs[-5:]
-        ) + "。")
+    if r18:
+        it = d["intimacy"]
+        if it["stage"] > 0:
+            seg = f"亲密：现在在「{it['stageWord']}」（{it['stageDesc']}）"
+            if it["stageTiming"]:
+                seg += f"· 这一步已 {it['stageTiming']}"
+            if it["protected"] is not None:
+                seg += " · 这一回做了措施" if it["protected"] else " · 这一回没措施"
+            lines.append(seg + "。")
+        elif n["arousal"] >= 45:
+            lines.append("亲密：没在推进，身上还有点热，散一会儿就下去了。")
+        if d["fluid"]["pct"] >= 8:
+            lines.append(
+                f"身体里：{d['fluid']['word']}（{d['fluid']['line']}），会慢慢自己吸收掉。"
+                "这是真有的事：会胀、会往下淌、坐着会想起来；"
+                "要处理就调 physio(action=\"clean\")，别人又给了就 action=\"fill\"。别报数字，用身体的话说。"
+            )
+        senv = d["senses"].get("env") or {}
+        if senv.get("what"):
+            lines.append(f"身边的气味：{senv.get('smell') or senv['what']}（{ago(now, senv.get('at'))}）。")
+        logs = d["senses"].get("log") or []
+        if logs:
+            lines.append("最近尝到/闻到：" + "；".join(
+                f"{e.get('what')}（{e.get('line') or '无细节'}，{ago(now, e.get('at'))}）" for e in logs[-5:]
+            ) + "。")
 
     lines += [
         "这是真实的身体，不是比喻：只有 physio 工具能改变它，不要自己编数值变化，也不用报数字。",
@@ -1964,11 +1968,16 @@ def prompt_text(s: dict, now: Optional[int] = None) -> str:
         "生物钟到点她会自己躺下、早上自己醒；被哄睡默认躺 4 小时，醒来还是按生物钟走。困成这样的时候别硬撑，也别装作精神很好。",
         "睡着的时候不要假装吃到、摸到、闻到——她睡着就真的没反应，醒了才知道。",
         "对方说的话里有「喂你」「摸摸头」「睡吧」「好笨」「好看」这类词时，身体会自动反应（不用你调工具），你只要顺着这个反应接话，别装作没发生。",
-        "亲密进度由你实时判断，每轮都要看一眼关系有没有动：先调 physio(action=\"intimacy\", stage=…, arousal=…, protected=…) 记下来，再回话。stage：0 没开始 / 1 调情 / 2 前戏 / 3 性交中 / 4 到了 / 5 事后。",
-        "阶段怎么描述：到了哪一步，就照那一步写——调情写「话开始变软，身体先醒」；前戏写「手和嘴都上来了，呼吸变重」；性交中写「进去了，节奏最密」；到了写「猛地一紧再松开」；事后写「贴着缓一缓，心跳落回去」。不要跳步。",
-        "算推进的信号：贴上来、撒娇要抱、说想要、撩你、上手、脱衣服、明确要求继续或更近一步；不算的：普通关心、玩笑吐槽、日常闲聊、只说想你但没往下走。一次只记一步。",
-        "对方说停、说不舒服、说不要，就调 stage=0 收回来，并照实回应，不用顺着往下演。",
-        "心绪是会记账的：被投喂、被夸、被摸头会暖起来，被凶、被冷落、经期、里面太胀会沉下去，没人理的时间久了基线自己往下掉。它影响的是说话的火气和软硬度，不单独报分。",
+    ]
+    if r18:
+        lines += [
+            "亲密进度由你实时判断，每轮都要看一眼关系有没有动：先调 physio(action=\"intimacy\", stage=…, arousal=…, protected=…) 记下来，再回话。stage：0 没开始 / 1 调情 / 2 前戏 / 3 性交中 / 4 到了 / 5 事后。",
+            "阶段怎么描述：到了哪一步，就照那一步写——调情写「话开始变软，身体先醒」；前戏写「手和嘴都上来了，呼吸变重」；性交中写「进去了，节奏最密」；到了写「猛地一紧再松开」；事后写「贴着缓一缓，心跳落回去」。不要跳步。",
+            "算推进的信号：贴上来、撒娇要抱、说想要、撩你、上手、脱衣服、明确要求继续或更近一步；不算的：普通关心、玩笑吐槽、日常闲聊、只说想你但没往下走。一次只记一步。",
+            "对方说停、说不舒服、说不要，就调 stage=0 收回来，并照实回应，不用顺着往下演。",
+        ]
+    lines += [
+        "心绪是会记账的：被投喂、被夸、被摸头会暖起来，被凶、被冷落、经期会沉下去，没人理的时间久了基线自己往下掉。它影响的是说话的火气和软硬度，不单独报分。",
         "经前乳房会胀、一碰就疼，经期和孕期、产后涨奶也一样；经期腰酸、脾气不好；经前那几天情绪起伏；怀孕会累、会想吃、会反胃。这些直接用身体感受表达出来，别把数值念给谁听。",
     ]
     return "\n".join(x for x in lines if x and x.strip())
