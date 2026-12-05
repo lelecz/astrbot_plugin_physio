@@ -131,7 +131,7 @@
 
 <script>
 (function () {
-  // bridge-sdk.js 在 </body> 前注入，晚于这段脚本执行，不能在这里直接取。
+  // bridge-sdk.js 注入在 body 结束前，晚于这段脚本执行，不能在这里直接取。
   let bridgePromise = null;
   function bridgeReady() {
     if (bridgePromise) return bridgePromise;

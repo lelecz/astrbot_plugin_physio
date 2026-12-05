@@ -7,6 +7,7 @@
 import asyncio
 import json
 import os
+import re
 import sys
 import tempfile
 import time
@@ -485,6 +486,31 @@ class SnapshotRedactionTests(unittest.TestCase):
         r = p._redact_state(s)
         self.assertEqual(r["events"][0]["note"], "")
         self.assertEqual(r["events"][1]["note"], "一碗面")
+
+
+class PanelHtmlTests(unittest.TestCase):
+    def setUp(self):
+        path = os.path.join(ROOT, "views", "panel", "index.html")
+        with open(path, encoding="utf-8") as f:
+            self.html = f.read()
+
+    def test_body_tag_not_inside_script(self):
+        # AstrBot 用 replace("</body>", bridge + "</body>", 1) 注入，
+        # 面板脚本里一旦出现字面量 </body>，bridge 会被插进脚本内部。
+        lower = self.html.lower()
+        for m in re.finditer(r"<script[^>]*>(.*?)</script>", lower, re.S):
+            self.assertNotIn("</body>", m.group(1), "面板脚本内不能出现字面量 </body>")
+
+    def test_first_body_tag_after_last_script(self):
+        lower = self.html.lower()
+        first = lower.find("</body>")
+        last = lower.rfind("</script>")
+        self.assertGreater(first, last, "第一个 </body> 必须在所有 </script> 之后")
+
+    def test_bridge_read_lazily(self):
+        # bridge 不能在脚本开头即时取值，必须在首次请求时惰性等待。
+        self.assertNotIn("const bridge = window.AstrBotPluginView", self.html)
+        self.assertIn("bridgeReady", self.html)
 
 
 class PanelTests(unittest.TestCase):
