@@ -11,6 +11,12 @@
     "hint": "在每轮 LLM 请求前，把当前体感追加到 system prompt。关掉后模型只能通过工具主动查询。",
     "default": true
   },
+  "injection_target": {
+    "type": "string",
+    "description": "注入位置",
+    "hint": "system / part / both。system 写进 system prompt，part 塞进用户内容兜底，both 两边都写。默认 both。",
+    "default": "both"
+  },
   "enable_r18": {
     "type": "bool",
     "description": "允许亲密类动作",

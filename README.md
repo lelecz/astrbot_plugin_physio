@@ -28,7 +28,7 @@ x ← x + (target − x) · (1 − e^(−k·Δt))
 
 ### 接入方式
 
-三条路径与对话打通：每轮请求前由 `on_llm_request` 将体感文本追加到 system prompt，仅在发热、明显疼痛、睡眠债或药效残留等异常时额外点出，不向模型抛出数字；聊天文本经关键词表匹配后可直接触发动作，带冷却时间，无需模型介入；模型也可随时调用 `physio` 工具做精细控制。WebUI 面板基于 AstrBot 插件 Pages，后端注册 `state` / `act` / `sessions` 三个接口，前端为单文件页面，可直接查看或调试任一会话。
+三条路径与对话打通：每轮请求前由 `on_llm_request` 将体感文本追加到 system prompt，仅在发热、明显疼痛、睡眠债或药效残留等异常时额外点出，不向模型抛出数字；聊天文本经关键词表匹配后可直接触发动作，带冷却时间，无需模型介入；模型也可随时调用 `physio` 工具做精细控制。WebUI 面板基于 AstrBot 插件 Pages，后端注册 `state` / `act` / `sessions` / `reset` / `export` / `session` 等接口，前端为单文件页面，可直接查看或调试任一会话。
 
 整套系统纯本地运行，不启动独立服务、不依赖 API Key、不主动联网；时区跟随部署环境，状态存的是绝对时间戳，改动时区不会改写历史数据。
 
@@ -158,15 +158,18 @@ data/plugin_data/astrbot_plugin_physio/<会话>.json
 - **状态**：疾病、疼痛位置、周期、睡眠、心绪账，用小标签列出来
 - **动作**：吃饭 / 喝水 / 咖啡 / 睡觉 / 醒来 / 摸鱼 / 摸头 / 活动 / 厕所 / 止痛药 / 热水袋 / 清理，点一下直接改数值
 
-每 15 秒自动刷新，右上角可以切会话。
+每 15 秒自动刷新，页面切到后台时暂停，右上角可以切会话。
 
-后端三个接口（都挂在 `/{PLUGIN_NAME}/` 下）：
+后端接口（都挂在 `/{PLUGIN_NAME}/` 下）：
 
 | 方法 | 路径 | 作用 |
 |---|---|---|
 | GET | `/state?session=` | 读某个会话的完整状态 |
 | POST | `/act` | 执行动作，body 是 `{session, action, ...参数}` |
 | GET | `/sessions` | 列出所有会话 |
+| POST | `/reset` | 把某个会话重置成初始状态 |
+| GET | `/export?session=` | 导出会话存档；R18 关闭时返回脱敏副本 |
+| DELETE | `/session?session=` | 删除某个会话的存档 |
 
 页面文件在 `views/panel/index.html`，单文件、无外部依赖、深色主题。
 想改样式直接改这个 HTML，刷新页面就行，不用重载插件。
@@ -174,6 +177,7 @@ data/plugin_data/astrbot_plugin_physio/<会话>.json
 ## 已知限制
 
 - **prompt 注入时机**：`on_llm_request` 在 AstrBot 注入人格**之前**执行，某些版本下 system prompt 里的身体文本可能被后写入的 persona 覆盖。v0.3.0 起额外把身体文本作为临时 `TextPart` 塞进 `extra_user_content_parts` 兜底；如果仍然被覆盖，可以在人格里补一句「身体状态见本轮附加内容」。
+- **注入位置**：`injection_target` 可选 `system` / `part` / `both`，默认两边都写；嫌重复可以改成 `part`。
 - 关键词表写在 `physio/lexicon.py`，想加词直接改那个文件。
 
 ## 版本

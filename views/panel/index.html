@@ -260,7 +260,7 @@
       if (cfg.refreshSeconds && cfg.refreshSeconds !== refreshSec) {
         refreshSec = cfg.refreshSeconds;
         clearInterval(timer);
-        timer = setInterval(() => load(current), refreshSec * 1000);
+        if (!document.hidden) timer = setInterval(() => load(current), refreshSec * 1000);
       }
       render(body.data);
       $("statusDot").className = "dot";
@@ -346,8 +346,22 @@
   $("export").addEventListener("click", doExport);
   $("session").addEventListener("change", (e) => load(e.target.value));
 
+  function startTimer() {
+    clearInterval(timer);
+    timer = setInterval(() => load(current), refreshSec * 1000);
+  }
+
   load("");
-  timer = setInterval(() => load(current), refreshSec * 1000);
+  startTimer();
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      clearInterval(timer);
+      timer = null;
+    } else if (!timer) {
+      load(current);
+      startTimer();
+    }
+  });
   window.addEventListener("beforeunload", () => clearInterval(timer));
 })();
 </script>

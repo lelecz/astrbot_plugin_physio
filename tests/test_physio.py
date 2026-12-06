@@ -334,6 +334,50 @@ class KeywordTests(unittest.TestCase):
         self.assertLessEqual(len(p._states["kw_hist"]["events"]), 10)
 
 
+    def test_same_text_within_window_ignored(self):
+        class Ev:
+            unified_msg_origin = "kw_dup"
+            message_str = "摸摸"
+
+        raw = json.dumps([{
+            "id": "pet", "label": "摸头", "action": "pet",
+            "cooldown": 0, "words": ["摸摸"],
+        }], ensure_ascii=False)
+        p = m.PhysioPlugin(m.Context(), {"enable_keyword": True, "keyword_rules": raw})
+        p._dir = tempfile.mkdtemp(prefix="physio_kw_dup_")
+        p._states["kw_dup"] = fresh()
+        asyncio.run(p.on_message(Ev()))
+        asyncio.run(p.on_message(Ev()))
+        self.assertEqual(len(p._states["kw_dup"]["events"]), 1)
+
+    def test_same_text_after_window_triggers(self):
+        class Ev:
+            unified_msg_origin = "kw_dup2"
+            message_str = "摸摸"
+
+        raw = json.dumps([{
+            "id": "pet", "label": "摸头", "action": "pet",
+            "cooldown": 0, "words": ["摸摸"],
+        }], ensure_ascii=False)
+        p = m.PhysioPlugin(m.Context(), {"enable_keyword": True, "keyword_rules": raw})
+        p._dir = tempfile.mkdtemp(prefix="physio_kw_dup2_")
+        p._states["kw_dup2"] = fresh()
+        asyncio.run(p.on_message(Ev()))
+        # 手动把上次文本时间推到 3 秒前
+        text, ts = p._last_text["kw_dup2"]
+        p._last_text["kw_dup2"] = (text, ts - 5000)
+        asyncio.run(p.on_message(Ev()))
+        self.assertEqual(len(p._states["kw_dup2"]["events"]), 2)
+
+    def test_trim_cache(self):
+        p = m.PhysioPlugin(m.Context(), {})
+        p._dir = tempfile.mkdtemp(prefix="physio_trim_")
+        for i in range(210):
+            p._states["s%d" % i] = fresh()
+        p._trim_cache()
+        self.assertLessEqual(len(p._states), 200)
+
+
 class AutoSleepTests(unittest.TestCase):
     def test_manual_clock_not_overridden(self):
         p = m.PhysioPlugin(m.Context(), {"auto_sleep": True})

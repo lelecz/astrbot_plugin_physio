@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import re
@@ -95,7 +96,9 @@ class PhysioPlugin(Star):
         self._dir = _data_dir()
         self._states: dict[str, dict] = {}
         self._last_hits: dict[str, dict] = {}
-        self._last_text: dict[str, str] = {}
+        self._last_text: dict[str, tuple] = {}
+        self._last_save: dict[str, float] = {}
+        self._dirty: set[str] = set()
         logger.info(f"[physio] 数据目录 {self._dir}")
         self._register_web_apis(context)
 
@@ -204,17 +207,53 @@ class PhysioPlugin(Star):
         if s is None:
             s = load(self._file(key))
             self._states[key] = s
+            self._trim_cache()
         self._apply_config(s)
         return s
+
+    def _trim_cache(self) -> None:
+        """会话和关键词缓存都有上限，长期运行不无限涨。"""
+        while len(self._states) > 200:
+            old_key = next(iter(self._states))
+            old = self._states.pop(old_key)
+            try:
+                save(self._file(old_key), old)
+            except Exception:
+                pass
+        for bucket in (self._last_text, self._last_hits):
+            while len(bucket) > 400:
+                bucket.pop(next(iter(bucket)), None)
 
     def _persist(self, event: AstrMessageEvent) -> None:
         key = _session_key(event)
         s = self._states.get(key)
         if s is None:
             return
+        now = time.monotonic()
+        # 一秒内合并写盘，避免每轮消息都同步落一次 JSON。
+        if now - self._last_save.get(key, 0.0) < 1.0:
+            if key not in self._dirty:
+                self._dirty.add(key)
+                try:
+                    asyncio.get_running_loop().call_later(1.0, self._flush_one, key)
+                except RuntimeError:
+                    pass
+            return
+        self._write(key, s)
+
+    def _write(self, key: str, s: dict) -> None:
+        self._last_save[key] = time.monotonic()
+        self._dirty.discard(key)
         r = save(self._file(key), s)
         if not r.get("ok"):
             logger.warning(f"[physio] 落盘失败: {r.get('error')}")
+
+    def _flush_one(self, key: str) -> None:
+        s = self._states.get(key)
+        if s is None:
+            self._dirty.discard(key)
+            return
+        self._write(key, s)
 
     # ── WebUI 面板后端 ────────────────────────────────────
 
@@ -476,11 +515,15 @@ class PhysioPlugin(Star):
             s = self._state(event)
             tick(s, int(time.time() * 1000))
             text = prompt_text(s, int(time.time() * 1000), r18=self._r18())
-            base = getattr(req, "system_prompt", "") or ""
-            req.system_prompt = (base + "\n\n" + text) if base else text
+            target = self._cfg_str("injection_target", "both").strip().lower()
+            if target not in ("system", "part", "both"):
+                target = "both"
+            if target in ("system", "both"):
+                base = getattr(req, "system_prompt", "") or ""
+                req.system_prompt = (base + "\n\n" + text) if base else text
             # 有些版本 on_llm_request 之后还会被人格覆盖，额外塞一份到用户内容里兜底。
             # 用临时 TextPart，不写进会话历史；旧版没有这个字段就跳过。
-            parts = getattr(req, "extra_user_content_parts", None)
+            parts = getattr(req, "extra_user_content_parts", None) if target in ("part", "both") else None
             if isinstance(parts, list):
                 try:
                     from astrbot.core.agent.message import TextPart
@@ -507,11 +550,12 @@ class PhysioPlugin(Star):
             if not text:
                 return
             key = _session_key(event)
-            if self._last_text.get(key) == text:
-                return
-            self._last_text[key] = text
-
             now = int(time.time() * 1000)
+            prev = self._last_text.get(key)
+            if prev and prev[0] == text and now - prev[1] < 3000:
+                return
+            self._last_text[key] = (text, now)
+
             hits = match_rules(text, self._rules(), now, self._last_hits.setdefault(key, {}))
             if not hits:
                 return
