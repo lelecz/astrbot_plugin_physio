@@ -74,6 +74,27 @@
   .actions button { flex: 0 0 auto; font-size: 13px; padding: 7px 13px; }
   .actions button.primary { background: #1e3a5f; border-color: #2a4f7f; }
 
+  /* 体征卡 */
+  .vitals { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  .vital {
+    background: var(--card2); border-radius: 10px; padding: 10px 12px;
+    display: flex; flex-direction: column; gap: 4px;
+  }
+  .vital .vname { font-size: 12px; color: var(--muted); }
+  .vital .vbig { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; display: flex; align-items: baseline; gap: 4px; }
+  .vital .vunit { font-size: 11px; color: var(--muted); font-weight: 400; }
+  .vital .vword { font-size: 11px; }
+  .vital.hot .vbig { color: var(--bad); }
+  .vital.cold .vbig { color: var(--info); }
+  .vital.fast .vbig { color: var(--warn); }
+  .heart { position: relative; }
+  .heart::before {
+    content: ""; display: inline-block; width: 8px; height: 8px;
+    border-radius: 50%; background: var(--bad); margin-right: 2px;
+    align-self: center;
+    animation: beat var(--beat, 1s) ease-in-out infinite;
+  }
+  @keyframes beat { 0%,100% { transform: scale(0.7); opacity: .5; } 45% { transform: scale(1.15); opacity: 1; } }
   .log {
     font-size: 12px; color: var(--muted); margin-top: 10px;
     min-height: 18px; font-variant-numeric: tabular-nums;
@@ -105,6 +126,11 @@
     <h2>现在</h2>
     <div id="headline" class="headline empty">正在读取…</div>
     <div id="meta" class="sub"></div>
+  </div>
+
+  <div class="card">
+    <h2>体征</h2>
+    <div id="vitals" class="vitals"></div>
   </div>
 
   <div class="card">
@@ -207,8 +233,39 @@
       d.clock, d.asleep ? "睡着" : "醒着", d.env,
     ].filter(Boolean).join(" · ");
 
+    // 体征卡
+    const vt = d.vitals || {};
+    function heartTone(level) {
+      return level === "很快" || level === "偏快" ? "fast" : "";
+    }
+    function thermalClass(t) {
+      if (t === "冷得发抖" || t === "有点发冷") return "cold";
+      if (t === "闷得发烫" || t === "有点发燥") return "hot";
+      return "";
+    }
+    const beatSec = vt.hr ? Math.max(0.42, Math.min(1.4, 60 / (vt.hr || 75))).toFixed(2) : "1";
+    $("vitals").innerHTML =
+      '<div class="vital heart ' + heartTone(vt.hrLevel) + '">' +
+        '<span class="vname">心跳</span>' +
+        '<span class="vbig" style="--beat:' + beatSec + 's"><span>' + (vt.hr != null ? vt.hr : "—") + '</span><span class="vunit">bpm</span></span>' +
+        '<span class="vword sub" style="margin:0">' + (vt.hrLevel || "") + '</span>' +
+      '</div>' +
+      '<div class="vital">' +
+        '<span class="vname">呼吸</span>' +
+        '<span class="vbig"><span>' + (vt.breath != null ? vt.breath : "—") + '</span><span class="vunit">次/分</span></span>' +
+        '<span class="vword sub" style="margin:0">' + (vt.breathLevel || "") + '</span>' +
+      '</div>' +
+      '<div class="vital ' + thermalClass(vt.thermal) + '">' +
+        '<span class="vname">体感</span>' +
+        '<span class="vbig" style="font-size:16px">' + (vt.thermal || "—") + '</span>' +
+        '<span class="vword sub" style="margin:0">环境 ' + (d.envTemp != null ? d.envTemp + "°C" : "") + '</span>' +
+      '</div>';
+
     const tags = [];
     if (d.illness && d.illness !== "目前没有疾病症状") tags.push('<span class="tag warn">' + d.illness + "</span>");
+    else if (d.sickRisk && d.sickRisk.value >= 0.4 && d.sickRisk.reasons && d.sickRisk.reasons.length) {
+      tags.push('<span class="tag warn">身子虚（' + d.sickRisk.reasons.slice(0,2).join("、") + "）</span>");
+    }
     if (d.painSources && d.painSources.length) {
       tags.push('<span class="tag bad">疼在 ' + d.painSources.map(x => x.label).join("、") + "</span>");
     }

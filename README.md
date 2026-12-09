@@ -1,4 +1,4 @@
-# 生理状态（AstrBot 插件 v0.4.0）
+# 生理状态（AstrBot 插件 v0.4.1）
 
 [![GitHub](https://img.shields.io/badge/GitHub-lelecz%2Fastrbot_plugin_physio-blue?logo=github)](https://github.com/lelecz/astrbot_plugin_physio)
 
@@ -207,3 +207,5 @@ data/plugin_data/astrbot_plugin_physio/<会话>.json
   不新增存档字段，自动进 describe / prompt；新增独立「体征旁白」模块 `physio/narrate.py`，
   可配置 `vitals_narrator` 指向另一个 provider 把体征写成一句话，失败静默降级、带节流。
   55 项单测
+- v0.4.1：面板加「体征」卡——心跳（频率随心率联动的脉冲动画）、呼吸、体感冷热；
+  生病风险显示为状态标签；snapshot 补 vitals / envTemp 字段。55 项单测

@@ -57,7 +57,7 @@ SAFE_NOTE_KINDS = {
 }
 
 PLUGIN_NAME = "astrbot_plugin_physio"
-VERSION = "0.4.0"
+VERSION = "0.4.1"
 
 
 def _data_dir() -> str:
@@ -364,7 +364,9 @@ class PhysioPlugin(Star):
             "feels": d["feels"],
             "illness": d["illnessLine"],
             "sickRisk": d.get("sickRisk"),
+            "vitals": d.get("vitals"),
             "env": d["envLine"],
+            "envTemp": (s.get("env") or {}).get("temp"),
             "cycle": d["cycleLine"],
             "cycleExtra": d["cycleExtra"],
             "sleep": d["sleepQualityLine"],
