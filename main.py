@@ -57,7 +57,7 @@ SAFE_NOTE_KINDS = {
 }
 
 PLUGIN_NAME = "astrbot_plugin_physio"
-VERSION = "0.4.1"
+VERSION = "0.4.2"
 
 
 def _data_dir() -> str:
