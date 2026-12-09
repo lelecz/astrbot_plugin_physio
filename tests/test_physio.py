@@ -744,6 +744,36 @@ class RegressionTests(unittest.TestCase):
         self.assertLessEqual(len(plug._narrate_cache), 400)
 
 
+class SecurityTests(unittest.TestCase):
+    def test_vitals_no_arousal_leak_when_r18_off(self):
+        # R18 关闭时，唤起不能通过心率泄露出去
+        from physio.engine import describe
+        now = 1_800_000_000_000
+        s1 = fresh(now); s1["arousal"] = 5.0
+        s2 = fresh(now); s2["arousal"] = 95.0
+        hr1 = describe(s1, now, r18=False)["vitals"]["hr"]
+        hr2 = describe(s2, now, r18=False)["vitals"]["hr"]
+        self.assertEqual(hr1, hr2)
+
+    def test_vitals_arousal_still_works_when_r18_on(self):
+        from physio.engine import describe
+        now = 1_800_000_000_000
+        s1 = fresh(now); s1["arousal"] = 5.0
+        s2 = fresh(now); s2["arousal"] = 95.0
+        hr1 = describe(s1, now, r18=True)["vitals"]["hr"]
+        hr2 = describe(s2, now, r18=True)["vitals"]["hr"]
+        self.assertGreater(hr2, hr1)
+
+    def test_panel_escapes_model_text(self):
+        # 面板必须对事件/标签文本转义，防 XSS
+        path = os.path.join(ROOT, "views", "panel", "index.html")
+        html = open(path, encoding="utf-8").read()
+        self.assertIn("function esc(", html)
+        # 事件流渲染必须过 esc
+        self.assertIn("esc(e.note", html)
+        self.assertIn("esc(e.label", html)
+
+
 class PanelHtmlTests(unittest.TestCase):
     def setUp(self):
         path = os.path.join(ROOT, "views", "panel", "index.html")

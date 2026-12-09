@@ -274,6 +274,12 @@
     return bridgePromise;
   }
   const $ = (id) => document.getElementById(id);
+  // 所有拼进 innerHTML 的动态文本（模型/用户可控）都必须过这一层，防 XSS。
+  function esc(x) {
+    return String(x == null ? "" : x)
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  }
   let current = "";
   let timer = null;
   let refreshSec = 15;
@@ -337,16 +343,16 @@
       '<div class="vital heart ' + heartTone(vt.hrLevel) + '">' +
         '<span class="vname">心跳</span>' +
         '<span class="vbig" style="--beat:' + beatSec + 's"><span>' + (vt.hr != null ? vt.hr : "—") + '</span><span class="vunit">bpm</span></span>' +
-        '<span class="vword">' + (vt.hrLevel || "&nbsp;") + '</span>' +
+        '<span class="vword">' + (esc(vt.hrLevel) || "&nbsp;") + '</span>' +
       '</div>' +
       '<div class="vital">' +
         '<span class="vname">呼吸</span>' +
         '<span class="vbig"><span>' + (vt.breath != null ? vt.breath : "—") + '</span><span class="vunit">bpm</span></span>' +
-        '<span class="vword">' + (vt.breathLevel || "&nbsp;") + '</span>' +
+        '<span class="vword">' + (esc(vt.breathLevel) || "&nbsp;") + '</span>' +
       '</div>' +
       '<div class="vital ' + thermalClass(vt.thermal) + '">' +
         '<span class="vname">体感</span>' +
-        '<span class="vbig" style="font-size:19px">' + (vt.thermal || "—") + '</span>' +
+        '<span class="vbig" style="font-size:19px">' + (esc(vt.thermal) || "—") + '</span>' +
         '<span class="vword">env ' + (d.envTemp != null ? d.envTemp + "°C" : "") + '</span>' +
       '</div>';
   }
@@ -361,19 +367,19 @@
     renderVitals(d);
 
     const tags = [];
-    if (d.illness && d.illness !== "目前没有疾病症状") tags.push('<span class="tag warn">' + d.illness + "</span>");
+    if (d.illness && d.illness !== "目前没有疾病症状") tags.push('<span class="tag warn">' + esc(d.illness) + "</span>");
     else if (d.sickRisk && d.sickRisk.value >= 0.4 && d.sickRisk.reasons && d.sickRisk.reasons.length) {
-      tags.push('<span class="tag warn">身子虚（' + d.sickRisk.reasons.slice(0, 2).join("、") + "）</span>");
+      tags.push('<span class="tag warn">身子虚（' + esc(d.sickRisk.reasons.slice(0, 2).join("、")) + "）</span>");
     }
     if (d.painSources && d.painSources.length) {
-      tags.push('<span class="tag bad">疼在 ' + d.painSources.map(x => x.label).join("、") + "</span>");
+      tags.push('<span class="tag bad">疼在 ' + esc(d.painSources.map(x => x.label).join("、")) + "</span>");
     }
-    if (d.cycle) tags.push('<span class="tag">' + d.cycle + "</span>");
-    if (d.cycleExtra) tags.push('<span class="tag">' + d.cycleExtra + "</span>");
-    if (d.sleep) tags.push('<span class="tag">' + d.sleep + "</span>");
-    if (d.fluid && d.fluid.pct >= 8) tags.push('<span class="tag">' + d.fluid.word + "</span>");
-    if (d.intimacy && d.intimacy.stage > 0) tags.push('<span class="tag warn">' + d.intimacy.stageWord + "</span>");
-    if (d.moodBias && Math.abs(d.moodBias) > 0.5) tags.push('<span class="tag">心绪' + d.moodBiasWord + "</span>");
+    if (d.cycle) tags.push('<span class="tag">' + esc(d.cycle) + "</span>");
+    if (d.cycleExtra) tags.push('<span class="tag">' + esc(d.cycleExtra) + "</span>");
+    if (d.sleep) tags.push('<span class="tag">' + esc(d.sleep) + "</span>");
+    if (d.fluid && d.fluid.pct >= 8) tags.push('<span class="tag">' + esc(d.fluid.word) + "</span>");
+    if (d.intimacy && d.intimacy.stage > 0) tags.push('<span class="tag warn">' + esc(d.intimacy.stageWord) + "</span>");
+    if (d.moodBias && Math.abs(d.moodBias) > 0.5) tags.push('<span class="tag">心绪' + esc(d.moodBiasWord) + "</span>");
     $("tags").innerHTML = tags.length ? tags.join("") : '<span class="empty">// nothing flagged</span>';
 
     $("grid").innerHTML = FIELDS.map(([k, label]) => {
@@ -387,7 +393,7 @@
         '<div class="mrow"><span class="name">' + label + '</span>' +
         '<span class="val ' + tone + '">' + shown + (k === "temp" ? "°C" : "") + '</span></div>' +
         '<div class="track"><div class="fill ' + tone + '" style="width:' + pct + '%"></div></div>' +
-        (word ? '<div class="sub" style="margin-top:5px;font-size:11px">' + word + '</div>' : "") +
+        (word ? '<div class="sub" style="margin-top:5px;font-size:11px">' + esc(word) + '</div>' : "") +
         '</div>';
     }).join("");
 
@@ -395,8 +401,8 @@
     $("events").innerHTML = evs.length ? evs.slice(0, 12).map(e => {
       const t = e.t ? new Date(e.t).toLocaleTimeString("zh-CN", { hour12: false }) : "";
       return '<div class="ev"><span class="ev-t">' + t + '</span>' +
-        '<span class="ev-l">' + (e.label || e.kind || "") + '</span>' +
-        '<span class="ev-n">' + (e.note || e.tag || "") + '</span></div>';
+        '<span class="ev-l">' + esc(e.label || e.kind || "") + '</span>' +
+        '<span class="ev-n">' + esc(e.note || e.tag || "") + '</span></div>';
     }).join("") : '<span class="empty">// no events yet</span>';
   }
 
@@ -414,7 +420,7 @@
       const sessions = body.sessions || [];
       const sel = $("session");
       const keep = current || sel.value;
-      sel.innerHTML = sessions.map(s => '<option value="' + s + '">' + s + "</option>").join("");
+      sel.innerHTML = sessions.map(s => '<option value="' + esc(s) + '">' + esc(s) + "</option>").join("");
       current = body.data.session;
       if (sessions.indexOf(current) >= 0) sel.value = current;
       else if (keep && sessions.indexOf(keep) >= 0) sel.value = keep;
@@ -434,7 +440,7 @@
   }
 
   function logLine(ok, msg) {
-    $("log").innerHTML = '<span class="' + (ok ? "ok" : "no") + '">' + (ok ? "✓" : "✗") + "</span> " + (msg || "");
+    $("log").innerHTML = '<span class="' + (ok ? "ok" : "no") + '">' + (ok ? "✓" : "✗") + "</span> " + esc(msg || "");
   }
 
   async function doAction(action) {

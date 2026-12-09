@@ -1,4 +1,4 @@
-# 生理状态（AstrBot 插件 v0.4.3）
+# 生理状态（AstrBot 插件 v0.4.4）
 
 [![GitHub](https://img.shields.io/badge/GitHub-lelecz%2Fastrbot_plugin_physio-blue?logo=github)](https://github.com/lelecz/astrbot_plugin_physio)
 
@@ -213,3 +213,5 @@ data/plugin_data/astrbot_plugin_physio/<会话>.json
   发光数据条、心跳频率联动脉冲点、终端式事件流与动作命令；功能不变。55 项单测
 - v0.4.3：健壮性修复——vitals 不传 now 时正确用当前时间、旁白缓存真正复用（省模型调用）、
   `_trim_cache` 覆盖旁白缓存、`terminate` 先落盘未写缓冲。57 项单测
+- v0.4.4：两个安全修复——面板所有动态文本统一 HTML 转义（防模型/用户往事件 note 塞脚本的 XSS）；
+  R18 关闭时体征不再把 arousal 算进心率/呼吸/体感（防止从「心跳很快」反推唤起）。60 项单测

@@ -55,15 +55,18 @@ def _caffeine_now(s: dict, now: int) -> float:
     return max(0.0, lvl * math.exp(-hrs / 5.0))  # 半衰约 3.5h
 
 
-def vitals_of(s: dict, now: Optional[int] = None) -> dict:
-    """算心率 / 呼吸 / 体感冷热，返回数字 + 分级词 + 一句中文感受。"""
+def vitals_of(s: dict, now: Optional[int] = None, r18: bool = True) -> dict:
+    """算心率 / 呼吸 / 体感冷热，返回数字 + 分级词 + 一句中文感受。
+
+    r18=False 时不把 arousal（唤起）算进心率与体感——否则能从「心跳很快」反推唤起值。
+    """
     now = int(now or time.time() * 1000)
     asleep = s.get("sleepSince") is not None
     profile = s.get("profile") or {}
     metab = _clamp(_num(profile.get("metabolism"), 1.0), 0.7, 1.4)
 
     temp = _num(s.get("temp"), 36.5)
-    arousal = _clamp(_num(s.get("arousal")), 0, 100)
+    arousal = _clamp(_num(s.get("arousal")), 0, 100) if r18 else 0.0
     stress = _clamp(_num(s.get("stress")), 0, 100)
     energy = _clamp(_num(s.get("energy")), 0, 100)
     hyd = _clamp(_num(s.get("hyd")), 0, 100)

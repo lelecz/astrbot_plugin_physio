@@ -57,7 +57,7 @@ SAFE_NOTE_KINDS = {
 }
 
 PLUGIN_NAME = "astrbot_plugin_physio"
-VERSION = "0.4.3"
+VERSION = "0.4.4"
 
 
 def _data_dir() -> str:
@@ -563,7 +563,7 @@ class PhysioPlugin(Star):
         if not spec or spec.lower() in ("off", "none", "关", "false", "0"):
             return ""
         key = _session_key(event)
-        v = vitals_of(s, now)
+        v = vitals_of(s, now, r18=self._r18())
         if not worth_narrating(v):
             return ""
         # 同一体征签名在缓存有效期内直接复用，省一次模型调用

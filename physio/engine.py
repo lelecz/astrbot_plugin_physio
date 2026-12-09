@@ -1931,7 +1931,7 @@ def describe(s: dict, now: Optional[int] = None, r18: bool = True) -> dict:
     elif _num(s["pain"]) > 12: feels.append("有点闷闷的疼")
     if _num(s["soreness"]) > 55: feels.append("肌肉酸得抬不起来")
     elif _num(s["soreness"]) > 22: feels.append("身上有点发酸")
-    _v = vitals_of(s, now)
+    _v = vitals_of(s, now, r18=r18)
     if _v["hrLevel"] in ("很快", "偏快"):
         feels.append(f"心跳{_v['hrLevel']}")
     if _v["breathLevel"] in ("又急又浅", "有点急促"):
