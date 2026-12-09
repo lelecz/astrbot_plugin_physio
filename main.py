@@ -57,7 +57,7 @@ SAFE_NOTE_KINDS = {
 }
 
 PLUGIN_NAME = "astrbot_plugin_physio"
-VERSION = "0.4.2"
+VERSION = "0.4.3"
 
 
 def _data_dir() -> str:
@@ -229,7 +229,7 @@ class PhysioPlugin(Star):
                 save(self._file(old_key), old)
             except Exception:
                 pass
-        for bucket in (self._last_text, self._last_hits):
+        for bucket in (self._last_text, self._last_hits, self._narrate_at, self._narrate_cache):
             while len(bucket) > 400:
                 bucket.pop(next(iter(bucket)), None)
 
@@ -563,11 +563,16 @@ class PhysioPlugin(Star):
         if not spec or spec.lower() in ("off", "none", "关", "false", "0"):
             return ""
         key = _session_key(event)
-        interval = self._cfg_int("vitals_narrator_interval", 45, 5, 600)
-        if now - self._narrate_at.get(key, 0) < interval * 1000:
-            return ""
         v = vitals_of(s, now)
         if not worth_narrating(v):
+            return ""
+        # 同一体征签名在缓存有效期内直接复用，省一次模型调用
+        sig = (v.get("hrLevel"), v.get("breathLevel"), v.get("thermal"))
+        cached = self._narrate_cache.get(key)
+        if cached and cached[0] == sig and now - cached[1] < 300_000:
+            return cached[2]
+        interval = self._cfg_int("vitals_narrator_interval", 45, 5, 600)
+        if now - self._narrate_at.get(key, 0) < interval * 1000:
             return ""
 
         async def call(prompt: str, system: str) -> str:
@@ -576,6 +581,7 @@ class PhysioPlugin(Star):
         text = await narrate(v, call)
         if text:
             self._narrate_at[key] = now
+            self._narrate_cache[key] = (sig, now, text)
         return text
 
     @filter.on_llm_request()
@@ -767,6 +773,8 @@ class PhysioPlugin(Star):
     # ── 收尾 ──────────────────────────────────────────────
 
     async def terminate(self):
+        for key in list(self._dirty):
+            self._flush_one(key)
         for key, s in list(self._states.items()):
             save(self._file(key), s)
         self._states.clear()

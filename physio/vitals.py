@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import math
+import time
 from typing import Optional
 
 HOUR = 3_600_000
@@ -56,7 +57,7 @@ def _caffeine_now(s: dict, now: int) -> float:
 
 def vitals_of(s: dict, now: Optional[int] = None) -> dict:
     """算心率 / 呼吸 / 体感冷热，返回数字 + 分级词 + 一句中文感受。"""
-    now = int(now or 0)
+    now = int(now or time.time() * 1000)
     asleep = s.get("sleepSince") is not None
     profile = s.get("profile") or {}
     metab = _clamp(_num(profile.get("metabolism"), 1.0), 0.7, 1.4)

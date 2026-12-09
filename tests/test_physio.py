@@ -722,6 +722,28 @@ class NarrateTests(unittest.TestCase):
         self.assertEqual(out, "")
 
 
+class RegressionTests(unittest.TestCase):
+    def test_vitals_default_now_is_real_time(self):
+        # 不传 now 时不能退化成 0（否则活动/咖啡因按 1970 算）
+        from physio.vitals import vitals_of
+        now = int(time.time() * 1000)  # 必须用真实当前时间，才和「不传 now」的默认值一致
+        s = fresh(now)
+        s["activity"] = {"level": 3, "at": now, "recent": {"level": 3, "at": now}}
+        with_default = vitals_of(s)["hr"]
+        with_now = vitals_of(s, now)["hr"]
+        # 允许 1 bpm 抖动（两次调用之间 time.time() 会走一点点）
+        self.assertLessEqual(abs(with_default - with_now), 1)
+
+    def test_trim_cache_clears_narrate(self):
+        import astrbot_plugin_physio.main as m
+        plug = m.PhysioPlugin(m.Context(), {})
+        plug._narrate_at = {f"k{i}": 1 for i in range(450)}
+        plug._narrate_cache = {f"k{i}": ("a", 1, "t") for i in range(450)}
+        plug._trim_cache()
+        self.assertLessEqual(len(plug._narrate_at), 400)
+        self.assertLessEqual(len(plug._narrate_cache), 400)
+
+
 class PanelHtmlTests(unittest.TestCase):
     def setUp(self):
         path = os.path.join(ROOT, "views", "panel", "index.html")

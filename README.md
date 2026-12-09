@@ -1,4 +1,4 @@
-# 生理状态（AstrBot 插件 v0.4.2）
+# 生理状态（AstrBot 插件 v0.4.3）
 
 [![GitHub](https://img.shields.io/badge/GitHub-lelecz%2Fastrbot_plugin_physio-blue?logo=github)](https://github.com/lelecz/astrbot_plugin_physio)
 
@@ -211,3 +211,5 @@ data/plugin_data/astrbot_plugin_physio/<会话>.json
   生病风险显示为状态标签；snapshot 补 vitals / envTemp 字段。55 项单测
 - v0.4.2：面板整体重构成「终端监控台」风格——黑底荧光绿、等宽字体、网格+扫描线、
   发光数据条、心跳频率联动脉冲点、终端式事件流与动作命令；功能不变。55 项单测
+- v0.4.3：健壮性修复——vitals 不传 now 时正确用当前时间、旁白缓存真正复用（省模型调用）、
+  `_trim_cache` 覆盖旁白缓存、`terminate` 先落盘未写缓冲。57 项单测
