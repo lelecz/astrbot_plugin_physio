@@ -1,4 +1,4 @@
-# 生理状态（AstrBot 插件 v0.3.2）
+# 生理状态（AstrBot 插件 v0.4.0）
 
 [![GitHub](https://img.shields.io/badge/GitHub-lelecz%2Fastrbot_plugin_physio-blue?logo=github)](https://github.com/lelecz/astrbot_plugin_physio)
 
@@ -60,6 +60,8 @@ cp -r astrbot_plugin_physio /path/to/AstrBot/data/plugins/
 | `enable_r18` | 开关 | 开 | 允许 `intimacy` / `fill`，关掉只影响这两类 |
 | `auto_sleep` | 开关 | 开 | 按生物钟在困意足够时自动入睡 |
 | `auto_sick` | 开关 | 关 | 关：插件只算生病风险、由模型决定发不发病；开：回到随机抽签生病 |
+| `vitals_narrator` | 文本 | 空 | 体征旁白模型：留空关闭；填 provider id 或 `default` |
+| `vitals_narrator_interval` | 整数 | 45 | 旁白最短间隔秒数，5–600 |
 | `event_history_limit` | 整数 | 40 | 每会话保留事件条数，10–200 |
 | `panel_refresh_seconds` | 整数 | 15 | 面板自动刷新周期，5–300 |
 | `timezone` | 文本 | 空 | IANA 时区名，如 `Asia/Shanghai`；空则跟随环境 |
@@ -201,3 +203,7 @@ data/plugin_data/astrbot_plugin_physio/<会话>.json
   关掉后插件只算 `sickRisk`（0-1 风险 + 原因）写进状态与 prompt，由模型自己判断要不要病、
   生哪种、多严重、几天（`sick` 动作新增 `severity` / `days` 参数）；打开则回到旧随机行为。
   45 项单测
+- v0.4.0：加「生命体征」三件套——心跳、呼吸、体感冷热（`physio/vitals.py`），全部纯派生，
+  不新增存档字段，自动进 describe / prompt；新增独立「体征旁白」模块 `physio/narrate.py`，
+  可配置 `vitals_narrator` 指向另一个 provider 把体征写成一句话，失败静默降级、带节流。
+  55 项单测

@@ -11,6 +11,8 @@ import math
 import os
 import random
 import time
+
+from .vitals import vitals_of, vitals_line
 from typing import Any, Optional
 
 HOUR = 3_600_000
@@ -1929,6 +1931,13 @@ def describe(s: dict, now: Optional[int] = None, r18: bool = True) -> dict:
     elif _num(s["pain"]) > 12: feels.append("有点闷闷的疼")
     if _num(s["soreness"]) > 55: feels.append("肌肉酸得抬不起来")
     elif _num(s["soreness"]) > 22: feels.append("身上有点发酸")
+    _v = vitals_of(s, now)
+    if _v["hrLevel"] in ("很快", "偏快"):
+        feels.append(f"心跳{_v['hrLevel']}")
+    if _v["breathLevel"] in ("又急又浅", "有点急促"):
+        feels.append(f"呼吸{_v['breathLevel']}")
+    if _v["thermal"] in ("冷得发抖", "有点发冷", "有点发燥", "闷得发烫"):
+        feels.append(f"身上{_v['thermal']}")
     if st >= 70: feels.append("心里绷得紧")
     if _num(s["anger"]) >= 55: feels.append("火气还没消")
     if _num(s["sadness"]) >= 55: feels.append("胸口压着委屈")
@@ -2017,6 +2026,7 @@ def describe(s: dict, now: Optional[int] = None, r18: bool = True) -> dict:
         "数值": num, "词": words, "feels": feels_text, "headline": feels_text.rstrip("。"),
         "illnessLine": illness_line,
         "sickRisk": sick_risk(s, now),
+        "vitals": _v,
         "envLine": env_line,
         "cycleLine": cycle_line, "cycleExtra": " · ".join(extra),
         "sleepQualityWord": sleep_word, "sleepQualityTone": sleep_tone, "sleepQualityLine": sleep_line,
@@ -2071,6 +2081,12 @@ def prompt_text(s: dict, now: Optional[int] = None, r18: bool = True) -> str:
         f"{d['clock']}（{d['partOfDay']}，{d['tzText']}），{d['timing']}。",
         f"身体：{d['feels']}",
     ]
+    _vt = d.get("vitals") or {}
+    if _vt.get("note"):
+        lines.append(
+            f"体征：{vitals_line(_vt)}"
+            "（这是身体的真实反应，用身体的话带出来就行，别写成播报）"
+        )
     if warn:
         lines.append("要留意：" + "；".join(warn) + "。")
     lines.append(f"心里：{mood_text}。")

@@ -17,6 +17,18 @@
     "hint": "system / part / both。system 写进 system prompt，part 塞进用户内容兜底，both 两边都写。默认 both。",
     "default": "both"
   },
+  "vitals_narrator": {
+    "type": "string",
+    "description": "体征旁白模型",
+    "hint": "留空关闭。填 provider id 用指定模型；填 default 用当前会话模型。开后会用心跳/呼吸/冷热让模型写一句身体感受，另接一个模型不影响主对话。",
+    "default": ""
+  },
+  "vitals_narrator_interval": {
+    "type": "int",
+    "description": "体征旁白最短间隔（秒）",
+    "hint": "上一次旁白后至少隔多少秒才会再触发，避免刷屏。范围 5–600。",
+    "default": 45
+  },
   "enable_r18": {
     "type": "bool",
     "description": "允许亲密类动作",

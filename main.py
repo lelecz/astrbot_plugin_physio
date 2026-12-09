@@ -10,6 +10,8 @@
 from __future__ import annotations
 
 import asyncio
+import asyncio
+import inspect
 import json
 import os
 import re
@@ -38,6 +40,8 @@ except Exception:  # pragma: no cover
 
 from .physio.engine import act, describe, fresh, load, prompt_text, save, tick
 from .physio.lexicon import DEFAULT_RULES, match_rules
+from .physio.narrate import narrate, worth_narrating
+from .physio.vitals import vitals_of
 
 # R18 关闭时从 state / 面板快照里剔除的字段。
 R18_KEYS = ("intimacy", "fluid", "stage", "stageAt", "peakAt", "overPeak",
@@ -53,7 +57,7 @@ SAFE_NOTE_KINDS = {
 }
 
 PLUGIN_NAME = "astrbot_plugin_physio"
-VERSION = "0.3.2"
+VERSION = "0.4.0"
 
 
 def _data_dir() -> str:
@@ -100,6 +104,8 @@ class PhysioPlugin(Star):
         self._last_text: dict[str, tuple] = {}
         self._last_save: dict[str, float] = {}
         self._dirty: set[str] = set()
+        self._narrate_at: dict[str, float] = {}
+        self._narrate_cache: dict[str, tuple] = {}
         logger.info(f"[physio] 数据目录 {self._dir}")
         self._register_web_apis(context)
 
@@ -513,14 +519,79 @@ class PhysioPlugin(Star):
 
     # ── 每轮身体播报 ──────────────────────────────────────
 
+    # ── 体征旁白（独立模型，可关） ────────────────────────
+
+    async def _llm_once(self, event: AstrMessageEvent, spec: str, prompt: str, system: str) -> str:
+        """用指定的 provider 说一句话。spec 是 provider id，"" 表示当前会话默认。"""
+        ctx = self.context
+        pid = (spec or "").strip()
+        if pid.lower() in ("default", "current", "默认"):
+            pid = ""
+        # 新接口：llm_generate(chat_provider_id, prompt, system_prompt) -> LLMResponse
+        gen = getattr(ctx, "llm_generate", None)
+        if callable(gen):
+            try:
+                resp = await gen(chat_provider_id=(pid or None), prompt=prompt, system_prompt=system)
+                txt = getattr(resp, "completion_text", None) or getattr(resp, "text", None)
+                if txt:
+                    return str(txt)
+            except Exception:
+                pass
+        # 旧接口兜底：get_using_provider(umo).text_chat(...)
+        try:
+            prov = None
+            gup = getattr(ctx, "get_using_provider", None)
+            if callable(gup):
+                try:
+                    prov = gup(event.unified_msg_origin)
+                except TypeError:
+                    prov = gup()
+                if inspect.isawaitable(prov):
+                    prov = await prov
+            if prov is not None and hasattr(prov, "text_chat"):
+                resp = await prov.text_chat(prompt=prompt, contexts=[], system_prompt=system)
+                return str(getattr(resp, "completion_text", "") or "")
+        except Exception:
+            pass
+        return ""
+
+    async def _narrate_vitals(self, event: AstrMessageEvent, s: dict, now: int) -> str:
+        """体征到了值得说一句的程度，就交给指定模型写一句旁白；失败返回空串。"""
+        spec = self._cfg_str("vitals_narrator", "").strip()
+        if not spec or spec.lower() in ("off", "none", "关", "false", "0"):
+            return ""
+        key = _session_key(event)
+        interval = self._cfg_int("vitals_narrator_interval", 45, 5, 600)
+        if now - self._narrate_at.get(key, 0) < interval * 1000:
+            return ""
+        v = vitals_of(s, now)
+        if not worth_narrating(v):
+            return ""
+
+        async def call(prompt: str, system: str) -> str:
+            return await self._llm_once(event, spec, prompt, system)
+
+        text = await narrate(v, call)
+        if text:
+            self._narrate_at[key] = now
+        return text
+
     @filter.on_llm_request()
     async def inject_body(self, event: AstrMessageEvent, req: "ProviderRequest"):
         if not self._cfg_bool("enable_prompt_injection", True):
             return
         try:
             s = self._state(event)
-            tick(s, int(time.time() * 1000))
-            text = prompt_text(s, int(time.time() * 1000), r18=self._r18())
+            now_ms = int(time.time() * 1000)
+            tick(s, now_ms)
+            text = prompt_text(s, now_ms, r18=self._r18())
+            # 独立旁白：交给（可单独配置的）模型把体征说成一句人话。
+            try:
+                note = await self._narrate_vitals(event, s, now_ms)
+                if note:
+                    text = text + "\n体征旁白（另一模型据体征写的，可顺着用）：" + note
+            except Exception:
+                pass
             target = self._cfg_str("injection_target", "both").strip().lower()
             if target not in ("system", "part", "both"):
                 target = "both"

@@ -633,6 +633,95 @@ class SnapshotRedactionTests(unittest.TestCase):
         self.assertEqual(r["events"][1]["note"], "一碗面")
 
 
+class VitalsTests(unittest.TestCase):
+    def test_calm_vitals_are_mild(self):
+        from physio.vitals import vitals_of
+        now = 1_800_000_000_000
+        s = fresh(now)
+        s["arousal"] = 5.0
+        s["stress"] = 10.0
+        v = vitals_of(s, now)
+        self.assertLess(v["hr"], 85)
+        self.assertIn(v["thermal"], ("不冷不热", "有点发燥", "有点发冷"))
+
+    def test_arousal_raises_heart(self):
+        from physio.vitals import vitals_of
+        now = 1_800_000_000_000
+        s = fresh(now)
+        base = vitals_of(s, now)["hr"]
+        s["arousal"] = 90.0
+        self.assertGreater(vitals_of(s, now)["hr"], base)
+
+    def test_fever_raises_temp_and_heart(self):
+        from physio.vitals import vitals_of
+        now = 1_800_000_000_000
+        s = fresh(now)
+        base = vitals_of(s, now)["hr"]
+        s["temp"] = 39.0
+        v = vitals_of(s, now)
+        self.assertGreater(v["hr"], base)
+        self.assertIn(v["thermal"], ("有点发燥", "闷得发烫"))
+
+    def test_asleep_slows_heart(self):
+        from physio.vitals import vitals_of
+        now = 1_800_000_000_000
+        s = fresh(now)
+        awake = vitals_of(s, now)["hr"]
+        s["sleepSince"] = now
+        self.assertLess(vitals_of(s, now)["hr"], awake)
+
+    def test_vitals_in_describe(self):
+        from physio.engine import describe
+        now = 1_800_000_000_000
+        s = fresh(now)
+        s["arousal"] = 95.0
+        d = describe(s, now)
+        self.assertIn("vitals", d)
+        self.assertIn("hr", d["vitals"])
+
+
+class NarrateTests(unittest.TestCase):
+    def test_worth_narrating(self):
+        from physio.narrate import worth_narrating
+        self.assertFalse(worth_narrating({"hrLevel": "平稳", "breathLevel": "匀匀的", "thermal": "不冷不热"}))
+        self.assertTrue(worth_narrating({"hrLevel": "很快", "breathLevel": "匀匀的", "thermal": "不冷不热"}))
+        self.assertTrue(worth_narrating({"hrLevel": "平稳", "breathLevel": "匀匀的", "thermal": "冷得发抖"}))
+
+    def test_clean_strips_digits_quotes(self):
+        from physio.narrate import clean
+        out = clean('"心跳100下，喘。"')
+        self.assertNotIn('"', out)
+        self.assertFalse(any(c.isdigit() for c in out))
+
+    def test_narrate_skips_when_mild(self):
+        import asyncio
+        from physio.narrate import narrate
+        called = {"n": 0}
+        async def llm(p, s):
+            called["n"] += 1
+            return "x"
+        out = asyncio.run(narrate({"hrLevel": "平稳", "breathLevel": "匀匀的", "thermal": "不冷不热"}, llm))
+        self.assertEqual(out, "")
+        self.assertEqual(called["n"], 0)
+
+    def test_narrate_calls_and_cleans(self):
+        import asyncio
+        from physio.narrate import narrate
+        async def llm(p, s):
+            self.assertIn("心跳", p)
+            return "心口咚咚地擂"
+        out = asyncio.run(narrate({"hrLevel": "很快", "breathLevel": "匀匀的", "thermal": "不冷不热"}, llm))
+        self.assertEqual(out, "心口咚咚地擂")
+
+    def test_narrate_swallows_errors(self):
+        import asyncio
+        from physio.narrate import narrate
+        async def llm(p, s):
+            raise RuntimeError("boom")
+        out = asyncio.run(narrate({"hrLevel": "很快", "breathLevel": "匀匀的", "thermal": "不冷不热"}, llm))
+        self.assertEqual(out, "")
+
+
 class PanelHtmlTests(unittest.TestCase):
     def setUp(self):
         path = os.path.join(ROOT, "views", "panel", "index.html")
