@@ -87,6 +87,7 @@ MOOD_WEIGHTS = {
     "painkiller": 0.6, "heat": 0.6, "praise": 3.2, "clean": 1.4, "sleep": 2.0,
     "intimacy": 1.0, "keep_sleeping": 0.4, "scold": -4.0, "period": -4.5,
     "fill": -1.2, "wake": -0.2, "activity": 1.4, "toilet": 0.8, "medicine": 0.6,
+    "cry": -2.5, "laugh": 2.0, "vomit": -2.0, "sick": -3.0,
 }
 
 EVENT_LABEL = {
@@ -97,6 +98,7 @@ EVENT_LABEL = {
     "smell": "记了感官", "praise": "被夸", "scold": "被凶", "set": "改了数值",
     "intimacy": "亲密", "clock": "生物钟", "fill": "灌进来一些", "clean": "清理",
     "medicine": "吃药", "activity": "活动", "toilet": "去厕所", "env": "换环境",
+    "cry": "哭", "laugh": "笑", "vomit": "呕吐", "sick": "生病",
 }
 
 KIND_WORD = {
@@ -114,6 +116,39 @@ COLD_STAGE = {
     "onset": {"word": "发病", "severity": 45, "contagious": 1.0},
     "peak": {"word": "最重的时候", "severity": 74, "contagious": 1.0},
     "recovery": {"word": "在好转", "severity": 24, "contagious": 0.3},
+}
+
+GASTRO_STAGE = {
+    "latent": {"word": "有点反胃", "severity": 10},
+    "onset": {"word": "开始闹肚子", "severity": 50},
+    "peak": {"word": "跑厕所最凶的时候", "severity": 80},
+    "recovery": {"word": "缓过来了", "severity": 22},
+}
+
+MIGRAINE_STAGE = {
+    "latent": {"word": "有点发闷", "severity": 12},
+    "onset": {"word": "开始跳着疼", "severity": 55},
+    "peak": {"word": "疼得怕光", "severity": 88},
+    "recovery": {"word": "慢慢退下去", "severity": 25},
+}
+
+HANGOVER_STAGE = {
+    "latent": {"word": "刚醒还晕", "severity": 18},
+    "onset": {"word": "头胀口干", "severity": 58},
+    "peak": {"word": "最难受的时候", "severity": 82},
+    "recovery": {"word": "缓过来一点", "severity": 30},
+}
+
+# 每种病的模板：阶段表、病程天数范围、是否发烧、身上的感觉。
+DISEASES = {
+    "cold": {"label": "感冒", "stages": COLD_STAGE, "days": (3, 7), "fever": True,
+             "feel": "鼻子有点堵，身上乏"},
+    "gastro": {"label": "肠胃炎", "stages": GASTRO_STAGE, "days": (1, 3), "fever": True,
+               "feel": "肚子里绞着，一阵阵反胃"},
+    "migraine": {"label": "偏头痛", "stages": MIGRAINE_STAGE, "days": (1, 2), "fever": False,
+                 "feel": "太阳穴一跳一跳地疼，怕光"},
+    "hangover": {"label": "宿醉", "stages": HANGOVER_STAGE, "days": (1, 1), "fever": False,
+                 "feel": "头又胀又晕，嘴里发苦"},
 }
 
 
@@ -450,6 +485,7 @@ def mood_target(s: dict, now: int) -> float:
     if c["pms"]: t -= 9
     if _num(s["cramps"]) > 45: t -= 9
     if _num(s["nausea"]) > 45: t -= 8
+    if _num(s["pain"]) > 35: t -= (_num(s["pain"]) - 35) * 0.4
     if weeks is not None:
         if weeks < 14: t -= 4
         if weeks >= 28: t -= 3
@@ -538,7 +574,11 @@ def profile_of(s: dict) -> dict:
 def sat_target_of(s: dict) -> float:
     gut = clamp(_num(s["gut"]))
     energy = clamp(_num(s["energy"]))
-    return clamp(gut * 0.95 + max(0, energy - 45) * 0.18)
+    t = gut * 0.95 + max(0, energy - 45) * 0.18
+    stress = _num(s["stress"])
+    if stress > 60:
+        t -= (stress - 60) * 0.25   # 压力大没胃口，饱食感往下掉
+    return clamp(t)
 
 
 LIGHT_WORD = {"bright": "亮着", "normal": "正常", "dark": "很暗"}
@@ -664,6 +704,9 @@ def fever_of(s: dict) -> float:
     sick = s.get("sick")
     if not sick:
         return 0.0
+    d = disease_of(s)
+    if d and not d.get("fever", True):
+        return 0.0
     sev = _num(sick.get("severity"))
     if sev <= 20:
         return 0.0
@@ -713,7 +756,7 @@ def stress_baseline_of(s: dict, now: int) -> float:
     ci = cycle_info(s, now)
     if ci["inPeriod"]: b += 6
     sick = s.get("sick")
-    if sick and sick.get("type") == "cold":
+    if sick:
         b += int(_num(sick.get("severity")) / 10)
     env = env_of(s)
     if env["noise"] == "loud": b += 10
@@ -767,7 +810,7 @@ def tick_emotions(s: dict, hours: float, now: int) -> None:
     pp = postpartum_days(s, now)
     if pp is not None and pp <= 21: fear_target += 20
     sick = s.get("sick")
-    if sick and sick.get("type") == "cold" and _num(sick.get("severity")) > 60: fear_target += 10
+    if sick and _num(sick.get("severity")) > 60: fear_target += 10
     if _num(s["stress"]) > 80: fear_target += 12
     s["fear"] = clamp(fear + (fear_target - fear) * (1 - math.exp(-0.8 * hours)), 0, 100)
     sync_mood(s)
@@ -783,15 +826,68 @@ def tick_immunity(s: dict, hours: float, asleep: bool, now: int) -> None:
     if _num(s.get("moodBias")) < -3: target -= 6
     if q and q["tone"] == "good": target += 5
     if q and q["tone"] == "bad": target -= 10
-    if (s.get("sick") or {}).get("type") == "cold": target -= 10
+    if s.get("sick"): target -= 10
     target -= min(15, sleep_debt_of(s, now) * 3)
     target = clamp(target, 15, 95)
     cur = _num(s["immunity"], 85)
     s["immunity"] = clamp(cur + (target - cur) * (1 - math.exp(-0.08 * hours)), 0, 100)
 
 
-def check_cold(s: dict, now: int) -> None:
-    if (s.get("sick") or {}).get("type") == "cold":
+def disease_of(s: dict) -> Optional[dict]:
+    sick = s.get("sick")
+    if not sick:
+        return None
+    return DISEASES.get(sick.get("type"))
+
+
+def start_sick(s: dict, dtype: str, now: int,
+               severity: Optional[float] = None, days: Optional[float] = None) -> None:
+    """按模板起一场病。severity / days 可由模型指定，不传就用模板的默认范围。"""
+    if dtype not in DISEASES:
+        dtype = "cold"
+    d = DISEASES[dtype]
+    lo, hi = d["days"]
+    if _finite(days) and _num(days) >= 1:
+        total = int(clamp(_num(days), 1, 30))
+    else:
+        total = lo + random.randint(0, max(0, hi - lo))
+    sev = clamp(_num(severity), 1, 100) if _finite(severity) else 8
+    s["sick"] = {
+        "type": dtype, "stage": "latent", "since": now, "severity": sev,
+        "daysTotal": total, "daysTaken": 0,
+        "medUntil": None, "medCount": 0,
+    }
+
+
+def sick_risk(s: dict, now: int) -> dict:
+    """0-1 的生病风险 + 原因。插件不替她生病，只把底子交出来给模型判断。"""
+    if s.get("sick"):
+        return {"value": 1.0, "reasons": ["已经在病着"]}
+    reasons = []
+    r = 0.0
+    if _num(s["energy"]) < 20:
+        r += 0.18; reasons.append("很累")
+    if _num(s["immunity"]) < 55:
+        r += (55 - _num(s["immunity"])) / 120; reasons.append("免疫低")
+    debt = sleep_debt_of(s, now)
+    if debt > 3:
+        r += min(0.25, debt * 0.03); reasons.append("欠觉")
+    if cycle_info(s, now)["inPeriod"]:
+        r += 0.10; reasons.append("经期")
+    if _num(s["stress"]) > 60:
+        r += 0.12; reasons.append("压力大")
+    if _num(s["hyd"]) < 30:
+        r += 0.08; reasons.append("缺水")
+    if _num(env_of(s).get("temp"), 22) < 14:
+        r += 0.10; reasons.append("受凉")
+    return {"value": round(clamp(r, 0, 1), 2), "reasons": reasons}
+
+
+def check_sick(s: dict, now: int) -> None:
+    if s.get("sick"):
+        return
+    # 默认交给模型决策：只在状态里记风险，不自己抽签生病。
+    if not s.get("autoSick", False):
         return
     last = _num(s.get("lastColdCheck"))
     if now - last < 6 * HOUR:
@@ -807,41 +903,52 @@ def check_cold(s: dict, now: int) -> None:
     chance *= 1 + (85 - clamp(_num(s["immunity"], 85))) / 100
     chance = min(0.35, max(0.0, chance))
     if random.random() < chance:
-        s["sick"] = {
-            "type": "cold", "stage": "latent", "since": now, "severity": 8,
-            "daysTotal": 3 + random.randint(0, 4), "daysTaken": 0,
-            "medUntil": None, "medCount": 0,
-        }
+        # 饿狠了、肠胃空着时更偏向闹肚子，其余是普通感冒。
+        dtype = "gastro" if _num(s["sat"]) < 20 and random.random() < 0.5 else "cold"
+        start_sick(s, dtype, now)
 
 
-def tick_cold(s: dict, hours: float, now: int) -> None:
+def tick_sick(s: dict, hours: float, now: int) -> None:
     sick = s.get("sick")
-    if not sick or sick.get("type") != "cold":
+    if not sick:
         return
-    if sick.get("stage") not in COLD_STAGE:
+    d = disease_of(s)
+    stages = d["stages"] if d else COLD_STAGE
+    if sick.get("stage") not in stages:
         sick["stage"] = "onset"
     med_active = _finite(sick.get("medUntil")) and now < _num(sick.get("medUntil"))
     elapsed = (now - _num(sick.get("since"))) / DAY
-    total = max(2, _num(sick.get("daysTotal"), 5))
+    total = max(1, _num(sick.get("daysTotal"), 5))
     progress = (elapsed + (0.6 if med_active else 0)) / total
     if progress >= 1:
         s["sick"] = None
         return
     sick["stage"] = "latent" if progress < 0.15 else "onset" if progress < 0.35 else "peak" if progress < 0.65 else "recovery"
-    target = COLD_STAGE[sick["stage"]]["severity"] * (0.65 if med_active else 1)
+    target = stages[sick["stage"]]["severity"] * (0.65 if med_active else 1)
+    if sick.get("type") == "hangover" and med_active:
+        target *= 0.6  # 解酒药效果更明显
     cur = _num(sick.get("severity"))
     sick["severity"] = clamp(cur + (target - cur) * (1 - math.exp(-0.6 * hours)))
 
 
-def cold_effects(s: dict) -> dict:
+def sick_effects(s: dict) -> dict:
     sick = s.get("sick")
-    if not sick or sick.get("type") != "cold":
+    if not sick:
         return {"energyMul": 1.0, "satRate": 0.0, "hydRate": 0.0}
     sev = _num(sick.get("severity"))
+    t = sick.get("type")
+    sat_rate = -0.5
+    hyd_rate = -(0.2 + sev * 0.008)
+    if t == "gastro":
+        sat_rate = -1.2          # 肠胃炎吃不下
+        hyd_rate = -(0.6 + sev * 0.014)   # 拉肚子脱水快
+    elif t in ("migraine", "hangover"):
+        sat_rate = -0.2
+        hyd_rate = -(0.1 + sev * 0.006)
     return {
         "energyMul": clamp(1 - sev * 0.005, 0.45, 1.0),
-        "satRate": -0.5,
-        "hydRate": -(0.2 + sev * 0.008),
+        "satRate": sat_rate,
+        "hydRate": hyd_rate,
     }
 
 
@@ -1046,7 +1153,7 @@ def apply_rates(s: dict, asleep: bool, hours: float, at: int) -> None:
         energy_cost += 1
     if _num(s["nausea"]) > 40:
         gut_rate *= 0.85
-    cold = cold_effects(s)
+    sick_fx = sick_effects(s)
 
     gut_before = clamp(_num(s["gut"]))
     digested = min(gut_before, gut_rate * hours)
@@ -1060,7 +1167,7 @@ def apply_rates(s: dict, asleep: bool, hours: float, at: int) -> None:
     if absorbed > 0:
         s["hyd"] = clamp(_num(s["hyd"]) + absorbed)
 
-    s["hyd"] = clamp(_num(s["hyd"]) - hyd_rate * hours + cold["hydRate"] * hours)
+    s["hyd"] = clamp(_num(s["hyd"]) - hyd_rate * hours + sick_fx["hydRate"] * hours)
 
     bl_base = 0.5 if asleep else 1.4
     if weeks is not None and weeks >= 28:
@@ -1070,11 +1177,13 @@ def apply_rates(s: dict, asleep: bool, hours: float, at: int) -> None:
     if asleep:
         q = sleep_quality_of(s)
         debt_factor = clamp(1 - sleep_debt_of(s, at) * 0.035, 0.6, 1.0)
-        s["energy"] = clamp(_num(s["energy"]) + energy_gain * hours * q["gain"] * cold["energyMul"] * debt_factor)
+        s["energy"] = clamp(_num(s["energy"]) + energy_gain * hours * q["gain"] * sick_fx["energyMul"] * debt_factor)
         s["drowsy"] = clamp(_num(s["drowsy"]) - 11 * hours * q["drowsy"])
     else:
         s["energy"] = clamp(_num(s["energy"]) - energy_cost * hours)
         s["drowsy"] = clamp(_num(s["drowsy"]) + 4.6 * hours * circadian(at, clock_cfg(s)["tz"]))
+        if _num(s["hyd"]) < 25:
+            s["drowsy"] = clamp(_num(s["drowsy"]) + 1.5 * hours)   # 缺水人发昏
 
     env = env_of(s)
     if not asleep:
@@ -1087,7 +1196,7 @@ def apply_rates(s: dict, asleep: bool, hours: float, at: int) -> None:
     elif env["noise"] == "loud":
         s["sleepChance"] = _num(s.get("sleepChance")) + 0.45 * hours
 
-    s["sat"] = clamp(_num(s["sat"]) + (sat_target_of(s) - _num(s["sat"])) * (1 - math.exp(-0.5 * hours)))
+    s["sat"] = clamp(_num(s["sat"]) + (sat_target_of(s) - _num(s["sat"])) * (1 - math.exp(-0.5 * hours)) + sick_fx["satRate"] * hours)
     s["soreness"] = clamp(_num(s["soreness"]) - 2.2 * hours)
     s["pain"] = clamp(_num(s["pain"]) + (pain_target_of(s, at) - _num(s["pain"])) * (1 - math.exp(-0.8 * hours)))
     s["focus"] = clamp(_num(s["focus"]) + (focus_target_of(s, at) - _num(s["focus"])) * (1 - math.exp(-0.7 * hours)))
@@ -1141,8 +1250,8 @@ def tick(s: dict, now: Optional[int] = None) -> dict:
         seg_end = min(step_end, _num(s["sleepUntil"])) if (asleep and s.get("sleepUntil") is not None) else step_end
         seg_prev = cur
 
-        check_cold(s, cur)
-        tick_cold(s, (seg_end - cur) / HOUR, cur)
+        check_sick(s, cur)
+        tick_sick(s, (seg_end - cur) / HOUR, cur)
         apply_rates(s, asleep, (seg_end - cur) / HOUR, seg_end)
         cur = seg_end
 
@@ -1455,6 +1564,50 @@ def act(s: dict, kind: str, opts: Optional[dict] = None) -> dict:
         sync_mood(s)
         text = "被凶了，嘴上没说什么，心里记下了"
 
+    elif kind == "cry":
+        s["sadness"] = clamp(_num(s["sadness"]) + 16)
+        s["stress"] = clamp(_num(s["stress"]) - 14)   # 哭出来反而卸掉一点
+        s["hyd"] = clamp(_num(s["hyd"]) - 3)
+        s["energy"] = clamp(_num(s["energy"]) - 5)
+        sync_mood(s)
+        touched("cry")
+        text = "哭了一场，抽噎着缓不下来"
+
+    elif kind == "laugh":
+        s["joy"] = clamp(_num(s["joy"], 64) + 10)
+        s["anger"] = clamp(_num(s["anger"]) - 8)
+        s["stress"] = clamp(_num(s["stress"]) - 8)
+        s["sadness"] = clamp(_num(s["sadness"]) - 4)
+        sync_mood(s)
+        touched("laugh")
+        text = "被逗笑了，笑得停不下来"
+
+    elif kind == "vomit":
+        gut = clamp(_num(s["gut"]))
+        if gut < 10 and _num(s["nausea"]) < 15:
+            return {"ok": False, "text": "胃里没什么好吐的", "state": s}
+        s["gut"] = clamp(gut * 0.35)
+        s["nausea"] = clamp(_num(s["nausea"]) - 40)
+        s["hyd"] = clamp(_num(s["hyd"]) - 6)
+        s["energy"] = clamp(_num(s["energy"]) - 8)
+        s["sat"] = clamp(_num(s["sat"]) - 10)
+        adjust_mood(s, -3)
+        touched("vomit")
+        text = "吐了，胃里翻江倒海，吐完虚脱一样"
+
+    elif kind == "sick":
+        # 让模型/面板来决定生什么病、多重、几天：kind 传 cold/gastro/migraine/hangover
+        if s.get("sick"):
+            cur = disease_of(s)
+            return {"ok": False, "text": f"已经在病了（{cur['label'] if cur else '不适'}），先养好再说", "state": s}
+        dtype = str(opts.get("eventKind") or opts.get("what") or "cold").strip().lower()
+        if dtype not in DISEASES:
+            dtype = "cold"
+        start_sick(s, dtype, now, severity=opts.get("severity"), days=opts.get("days"))
+        d = DISEASES[dtype]
+        touched("sick")
+        text = f"病倒了，{d['label']}起头了，身上开始难受"
+
     elif kind == "painkiller":
         sources = pain_sources(s, now)
         if not sources or sources[0]["value"] < 25:
@@ -1621,7 +1774,7 @@ def act(s: dict, kind: str, opts: Optional[dict] = None) -> dict:
 
     elif kind == "medicine":
         sick = s.get("sick")
-        if not sick or sick.get("type") != "cold":
+        if not sick:
             return {"ok": False, "text": "没生病，不用吃药", "state": s}
         if _finite(sick.get("medUntil")) and now < _num(sick.get("medUntil")):
             return {"ok": False, "text": "药效还在，先别重复吃", "state": s}
@@ -1630,7 +1783,9 @@ def act(s: dict, kind: str, opts: Optional[dict] = None) -> dict:
         sick["daysTaken"] = int(sick.get("daysTaken") or 0) + 1
         sick["severity"] = clamp(_num(sick.get("severity"), 50) - 18)
         touched("medicine")
-        text = "吃了感冒药，症状缓解了一些，病程也会缩短"
+        med_word = {"cold": "感冒药", "gastro": "肠胃药", "migraine": "止痛片",
+                    "hangover": "解酒药"}.get(sick.get("type"), "药")
+        text = f"吃了{med_word}，症状缓解了一些，病程也会缩短"
 
     elif kind == "event":
         ek = str(opts.get("eventKind") or "other").lower()
@@ -1658,7 +1813,7 @@ def act(s: dict, kind: str, opts: Optional[dict] = None) -> dict:
         if ek == "medicine":
             touched("medicine")
             sick = s.get("sick")
-            if sick and sick.get("type") == "cold" and not (_finite(sick.get("medUntil")) and now < _num(sick.get("medUntil"))):
+            if sick and not (_finite(sick.get("medUntil")) and now < _num(sick.get("medUntil"))):
                 sick["medUntil"] = now + 6 * HOUR
                 sick["daysTaken"] = int(sick.get("daysTaken") or 0) + 1
         if ek == "sense":
@@ -1762,7 +1917,8 @@ def describe(s: dict, now: Optional[int] = None, r18: bool = True) -> dict:
     if _num(s["cramps"]) > 45:
         feels.append("腰酸得站不住" if pregnancy_weeks(s, now) is not None else "小腹绞得直不起腰")
     if _num(s["nausea"]) > 45: feels.append("一阵阵恶心")
-    if (s.get("sick") or {}).get("type") == "cold": feels.append("鼻子有点堵，身上乏")
+    _d = disease_of(s)
+    if _d: feels.append(_d["feel"])
     if _num(s["gut"]) > 92: feels.append("胃里撑得发胀")
     if _num(s["gut"]) < 15 and _num(s["sat"]) < 30: feels.append("胃里空得发慌")
     if _num(s["bladder"]) > 85: feels.append("憋得难受，坐不住")
@@ -1806,12 +1962,14 @@ def describe(s: dict, now: Optional[int] = None, r18: bool = True) -> dict:
     env_line = f"光线{LIGHT_WORD[env['light']]} · 周围{NOISE_WORD[env['noise']]} · {env['temp']:g}°C"
 
     sick = s.get("sick")
-    if sick and sick.get("type") == "cold":
-        stage = COLD_STAGE.get(sick.get("stage"), COLD_STAGE["onset"])
+    _d = disease_of(s)
+    if sick and _d:
+        stages = _d["stages"]
+        stage = stages.get(sick.get("stage"), stages["onset"])
         days = max(1, int((now - _num(sick.get("since"))) // DAY) + 1)
         med = _finite(sick.get("medUntil")) and now < _num(sick.get("medUntil"))
         fever = "，在发烧" if fever_of(s) >= 1.5 else "，有点发热" if fever_of(s) > 0.4 else ""
-        illness_line = f"感冒第 {days} 天 · {stage['word']} · 症状 {rnd(sick.get('severity'))}{fever}{' · 药还在起效' if med else ''}"
+        illness_line = f"{_d['label']}第 {days} 天 · {stage['word']} · 症状 {rnd(sick.get('severity'))}{fever}{' · 药还在起效' if med else ''}"
     else:
         illness_line = "目前没有疾病症状"
 
@@ -1858,6 +2016,7 @@ def describe(s: dict, now: Optional[int] = None, r18: bool = True) -> dict:
     return {
         "数值": num, "词": words, "feels": feels_text, "headline": feels_text.rstrip("。"),
         "illnessLine": illness_line,
+        "sickRisk": sick_risk(s, now),
         "envLine": env_line,
         "cycleLine": cycle_line, "cycleExtra": " · ".join(extra),
         "sleepQualityWord": sleep_word, "sleepQualityTone": sleep_tone, "sleepQualityLine": sleep_line,
@@ -1915,8 +2074,17 @@ def prompt_text(s: dict, now: Optional[int] = None, r18: bool = True) -> str:
     if warn:
         lines.append("要留意：" + "；".join(warn) + "。")
     lines.append(f"心里：{mood_text}。")
-    if (s.get("sick") or {}).get("type") == "cold":
+    if s.get("sick"):
         lines.append(d["illnessLine"] + "。")
+    else:
+        rk = d.get("sickRisk") or {}
+        if rk.get("value", 0) >= 0.25 and rk.get("reasons"):
+            lines.append(
+                "底子：现在身体有点虚（" + "、".join(rk["reasons"]) + "）。这种状态容易病倒——"
+                "要不要让她病、生哪种、多严重、几天，你自己判断；"
+                '决定病就调 physio(action="sick", kind=cold/gastro/migraine/hangover, severity=1-100, days=1-30)，'
+                "不病就别提。"
+            )
     lines.append(f"环境：{d['envLine']}。")
     if d["impressionLine"]:
         lines.append(d["impressionLine"] + "。这会影响你现在说话的软硬度，但别把次数念出来。")

@@ -29,6 +29,12 @@
     "hint": "按生物钟（默认 01:00–08:00）在困意足够时自动进入睡眠。",
     "default": true
   },
+  "auto_sick": {
+    "type": "bool",
+    "description": "插件自动生病",
+    "hint": "关（默认）：插件不自己抽签生病，只在状态里算出生病风险，由模型判断要不要病、病多重、几天。开：回到旧行为，按免疫/受凉/经期等随机触发。",
+    "default": false
+  },
   "event_history_limit": {
     "type": "int",
     "description": "事件保留条数",

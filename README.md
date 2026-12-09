@@ -1,4 +1,4 @@
-# 生理状态（AstrBot 插件 v0.3.0rc1）
+# 生理状态（AstrBot 插件 v0.3.2）
 
 [![GitHub](https://img.shields.io/badge/GitHub-lelecz%2Fastrbot_plugin_physio-blue?logo=github)](https://github.com/lelecz/astrbot_plugin_physio)
 
@@ -59,6 +59,7 @@ cp -r astrbot_plugin_physio /path/to/AstrBot/data/plugins/
 | `enable_prompt_injection` | 开关 | 开 | 每轮把体感注入 system prompt |
 | `enable_r18` | 开关 | 开 | 允许 `intimacy` / `fill`，关掉只影响这两类 |
 | `auto_sleep` | 开关 | 开 | 按生物钟在困意足够时自动入睡 |
+| `auto_sick` | 开关 | 关 | 关：插件只算生病风险、由模型决定发不发病；开：回到随机抽签生病 |
 | `event_history_limit` | 整数 | 40 | 每会话保留事件条数，10–200 |
 | `panel_refresh_seconds` | 整数 | 15 | 面板自动刷新周期，5–300 |
 | `timezone` | 文本 | 空 | IANA 时区名，如 `Asia/Shanghai`；空则跟随环境 |
@@ -192,3 +193,11 @@ data/plugin_data/astrbot_plugin_physio/<会话>.json
 - v0.3.0：加 `_conf_schema.json` 配置系统（关键词、注入、R18、自动睡眠、事件条数、
   面板刷新、时区、自定义词表）；面板加删除 / 重置 / 导出和事件时间线；
   补上 `extra_user_content_parts` 兜底注入；加 unittest 与 GitHub Actions
+- v0.3.1：病程从「只有感冒」泛化成模板系统，新增肠胃炎、偏头痛、宿醉（各有阶段表、
+  病程天数、是否发烧、结肠影响）；动作层新增哭 / 笑 / 呕吐 / 主动生病；
+  耦合规则新增「压力→没胃口」「脱水→发昏」「疼痛→心情」「疾病→饱食/脱水/精力/免疫」；
+  41 项单测
+- v0.3.2：生病从「插件随机抽签」改为「交给模型决策」——新增 `auto_sick` 配置（默认关），
+  关掉后插件只算 `sickRisk`（0-1 风险 + 原因）写进状态与 prompt，由模型自己判断要不要病、
+  生哪种、多严重、几天（`sick` 动作新增 `severity` / `days` 参数）；打开则回到旧随机行为。
+  45 项单测

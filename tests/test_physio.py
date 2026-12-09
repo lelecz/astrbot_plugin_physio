@@ -113,7 +113,7 @@ _install_fake_astrbot()
 
 import astrbot_plugin_physio.main as m  # noqa: E402
 from astrbot_plugin_physio.physio.engine import (  # noqa: E402
-    act, fresh, record_event, save,
+    act, fresh, record_event, save, tick, fever_of, sick_risk,
 )
 
 # 不往仓库目录里写状态
@@ -194,6 +194,107 @@ class EngineLimitTests(unittest.TestCase):
             })
         self.assertEqual(len(s["events"]), 5)
         self.assertEqual(s["events"][-1]["label"], "面包19")
+
+
+class DiseaseAndActionTests(unittest.TestCase):
+    def test_new_actions_move_state(self):
+        now = int(time.time() * 1000)
+        s = fresh(now)
+        before = s["sadness"]
+        r = act(s, "cry", {"now": now})
+        self.assertTrue(r["ok"])
+        self.assertGreater(s["sadness"], before)
+        r = act(s, "laugh", {"now": now})
+        self.assertTrue(r["ok"])
+        r = act(s, "vomit", {"now": now, })
+        # 刚出生胃里有东西，能吐
+        self.assertTrue(r["ok"])
+
+    def test_vomit_rejects_empty_stomach(self):
+        now = int(time.time() * 1000)
+        s = fresh(now)
+        s["gut"] = 0.0
+        s["nausea"] = 0.0
+        r = act(s, "vomit", {"now": now})
+        self.assertFalse(r["ok"])
+
+    def test_start_each_disease(self):
+        now = int(time.time() * 1000)
+        for dtype in ("cold", "gastro", "migraine", "hangover"):
+            s = fresh(now)
+            r = act(s, "sick", {"now": now, "eventKind": dtype})
+            self.assertTrue(r["ok"], dtype)
+            self.assertEqual(s["sick"]["type"], dtype)
+
+    def test_sick_rejects_when_already_sick(self):
+        now = int(time.time() * 1000)
+        s = fresh(now)
+        self.assertTrue(act(s, "sick", {"now": now})["ok"])
+        self.assertFalse(act(s, "sick", {"now": now})["ok"])
+
+    def test_disease_progresses_and_ends(self):
+        now = int(time.time() * 1000)
+        s = fresh(now)
+        act(s, "sick", {"now": now, "eventKind": "cold"})
+        s["sick"]["daysTotal"] = 2
+        # 越过病程后应痊愈
+        tick(s, now + 5 * 86400 * 1000)
+        self.assertIsNone(s.get("sick"))
+
+    def test_auto_sick_off_by_default(self):
+        # 默认交给模型：底子再差长时间 tick 也不会自己生病
+        now = 1_800_000_000_000
+        s = fresh(now)
+        self.assertFalse(s.get("autoSick", False))
+        s["energy"] = 5.0
+        s["immunity"] = 10.0
+        s["stress"] = 95.0
+        for h in range(0, 24 * 60, 6):
+            tick(s, now + h * 3600 * 1000)
+        self.assertIsNone(s.get("sick"))
+
+    def test_auto_sick_on_can_trigger(self):
+        # 用 mock 把概率钉死，验证「开了 autoSick 之后 check_sick 真的能让她病」
+        from unittest import mock
+        from physio import engine
+        now = 1_800_000_000_000
+        s = fresh(now)
+        s["autoSick"] = True
+        s["energy"] = 8.0
+        s["immunity"] = 15.0
+        s["stress"] = 95.0
+        s["lastSleepQuality"] = "light"
+        s["lastColdCheck"] = now - 7 * 3600 * 1000  # 越过 6 小时检查冷却
+        with mock.patch.object(engine.random, "random", return_value=0.0), \
+             mock.patch.object(engine.random, "randint", return_value=0):
+            engine.check_sick(s, now)
+        self.assertIsNotNone(s.get("sick"))
+
+    def test_model_can_set_severity_and_days(self):
+        now = 1_800_000_000_000
+        s = fresh(now)
+        r = act(s, "sick", {"now": now, "eventKind": "gastro", "severity": 72, "days": 2})
+        self.assertTrue(r["ok"])
+        self.assertEqual(s["sick"]["severity"], 72.0)
+        self.assertEqual(s["sick"]["daysTotal"], 2)
+
+    def test_sick_risk_reports_reasons(self):
+        now = 1_800_000_000_000
+        s = fresh(now)
+        s["immunity"] = 20.0
+        s["energy"] = 10.0
+        rk = sick_risk(s, now)
+        self.assertGreater(rk["value"], 0.2)
+        self.assertIn("免疫低", rk["reasons"])
+
+    def test_only_cold_and_gastro_fever(self):
+        now = int(time.time() * 1000)
+        for dtype, expect in (("cold", True), ("gastro", True), ("migraine", False), ("hangover", False)):
+            s = fresh(now)
+            act(s, "sick", {"now": now, "eventKind": dtype})
+            s["sick"]["severity"] = 80.0
+            got = fever_of(s) > 0.5
+            self.assertEqual(got, expect, dtype)
 
 
 class InjectionTests(unittest.TestCase):

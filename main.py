@@ -49,10 +49,11 @@ SAFE_NOTE_KINDS = {
     "eat", "drink", "coffee", "sleep", "wake", "keep_sleeping", "relax", "pet",
     "praise", "scold", "painkiller", "period", "protect", "test", "conceive",
     "birth", "medicine", "activity", "toilet", "env", "clock", "set",
+    "cry", "laugh", "vomit", "sick",
 }
 
 PLUGIN_NAME = "astrbot_plugin_physio"
-VERSION = "0.3.0rc1"
+VERSION = "0.3.2"
 
 
 def _data_dir() -> str:
@@ -149,6 +150,8 @@ class PhysioPlugin(Star):
         if clock.get("autoFromConfig") != cur:
             clock["auto"] = cur
             clock["autoFromConfig"] = cur
+        # 自动生病默认关，交给模型判断；这里把配置落到 state，engine 才能看见。
+        s["autoSick"] = self._cfg_bool("auto_sick", False)
 
     def _history_limit(self) -> int:
         return self._cfg_int("event_history_limit", 40, 10, 200)
@@ -354,6 +357,7 @@ class PhysioPlugin(Star):
             "headline": d["headline"],
             "feels": d["feels"],
             "illness": d["illnessLine"],
+            "sickRisk": d.get("sickRisk"),
             "env": d["envLine"],
             "cycle": d["cycleLine"],
             "cycleExtra": d["cycleExtra"],
@@ -487,6 +491,8 @@ class PhysioPlugin(Star):
                 "arousal": payload.get("arousal"),
                 "protectedFlag": payload.get("protected"),
                 "amount": payload.get("amount"),
+                "severity": payload.get("severity"),
+                "days": payload.get("days"),
                 "like": payload.get("like"),
                 "sight": payload.get("sight") or "",
                 "smell": payload.get("smell") or "",
@@ -598,6 +604,8 @@ class PhysioPlugin(Star):
         arousal: float = -1,
         protected: Optional[bool] = None,
         amount: float = 0,
+        severity: float = -1,
+        days: int = 0,
         light: str = "",
         noise: str = "",
         ambient_temp: float = -999,
@@ -605,12 +613,14 @@ class PhysioPlugin(Star):
         """查看或改变你自己的生理状态。
 
         action=status 只看；eat/drink/coffee/sleep/wake/relax/pet/painkiller/heat/period/
-        conceive/birth/protect/test/clean/fill 是固定动作；
+        conceive/birth/protect/test/clean/fill/cry/laugh/vomit 是固定动作；sick 是主动生病，
+        kind 传 cold/gastro/migraine/hangover 选病种，severity 给多重、days 给几天——'
+        '什么时候病、病多重、病几天，都由你自己判断，插件不会替你抽签；
         event 是通用事件，用于吃药、吃东西、受伤、闻到气味这类需要你自己判断的事。
 
         Args:
-            action(string): 要做什么。status 查看 / eat 吃 / drink 喝 / coffee 咖啡 / medicine 吃药 / activity 活动 / toilet 厕所 / env 改环境 / sleep 睡 / wake 醒 / relax 摸鱼 / pet 被摸头 / painkiller 止痛药 / heat 热水袋 / period 记月经 / conceive 备孕 / birth 生产 / protect 换避孕方式 / test 验孕 / intimacy 亲密 / sense 感官 / set 改数值 / event 通用事件 / clean 清理 / fill 灌入
-            kind(string): event 用。类别：eat 吃 / drink 喝 / medicine 吃药 / injury 受伤 / sense 感官 / activity 活动 / other 其他
+            action(string): 要做什么。status 查看 / eat 吃 / drink 喝 / coffee 咖啡 / medicine 吃药 / activity 活动 / toilet 厕所 / env 改环境 / sleep 睡 / wake 醒 / relax 摸鱼 / pet 被摸头 / painkiller 止痛药 / heat 热水袋 / period 记月经 / conceive 备孕 / birth 生产 / protect 换避孕方式 / test 验孕 / intimacy 亲密 / sense 感官 / set 改数值 / event 通用事件 / clean 清理 / fill 灌入 / cry 哭 / laugh 笑 / vomit 呕吐 / sick 生病
+            kind(string): event 用。类别：eat 吃 / drink 喝 / medicine 吃药 / injury 受伤 / sense 感官 / activity 活动 / other 其他。sick 动作也用 kind 指定病种：cold 感冒 / gastro 肠胃炎 / migraine 偏头痛 / hangover 宿醉
             what(string): event 用。发生了什么，例如「一碗牛肉面」「扭到脚踝」「布洛芬」
             changes(object): event 用。这件事让身体加减多少，例如 {"sat": 28, "hyd": 8}。只写增量；不传就按类别取平均
             note(string): 一句话细节，例如「汤很烫」
@@ -622,6 +632,8 @@ class PhysioPlugin(Star):
             arousal(number): intimacy 用。唤起 0-100
             protected(boolean): intimacy 用。这一回有没有做措施
             amount(number): fill 用。灌进来多少
+            severity(number): sick 用。刚病倒时有多种（1-100），不传默认 8
+            days(number): sick 用。大概病几天（1-30），不传按病种模板随机
             light(string): env 用。bright / normal / dark
             noise(string): env 用。quiet / normal / loud
             ambient_temp(number): env 用。环境温度 °C
@@ -665,6 +677,8 @@ class PhysioPlugin(Star):
             "arousal": arousal if arousal >= 0 else None,
             "protectedFlag": protected,
             "amount": amount or None,
+            "severity": severity if severity >= 0 else None,
+            "days": days or None,
             "light": light or None,
             "noise": noise or None,
             "ambientTemp": ambient_temp if ambient_temp > -100 else None,
