@@ -53,11 +53,11 @@ SAFE_NOTE_KINDS = {
     "eat", "drink", "coffee", "sleep", "wake", "keep_sleeping", "relax", "pet",
     "praise", "scold", "painkiller", "period", "protect", "test", "conceive",
     "birth", "medicine", "activity", "toilet", "env", "clock", "set",
-    "cry", "laugh", "vomit", "sick",
+    "cry", "laugh", "vomit", "sick", "shower", "brush",
 }
 
 PLUGIN_NAME = "astrbot_plugin_physio"
-VERSION = "0.4.4"
+VERSION = "0.5.0"
 
 
 def _data_dir() -> str:
@@ -365,6 +365,8 @@ class PhysioPlugin(Star):
             "illness": d["illnessLine"],
             "sickRisk": d.get("sickRisk"),
             "vitals": d.get("vitals"),
+            "surface": d.get("surface"),
+            "tips": d.get("tips"),
             "env": d["envLine"],
             "envTemp": (s.get("env") or {}).get("temp"),
             "cycle": d["cycleLine"],
@@ -501,6 +503,7 @@ class PhysioPlugin(Star):
                 "amount": payload.get("amount"),
                 "severity": payload.get("severity"),
                 "days": payload.get("days"),
+                "markKind": payload.get("markKind") or "",
                 "like": payload.get("like"),
                 "sight": payload.get("sight") or "",
                 "smell": payload.get("smell") or "",
@@ -557,6 +560,37 @@ class PhysioPlugin(Star):
             pass
         return ""
 
+    def _narrate_scene(self, s: dict, now: int) -> str:
+        """给旁白模型的场景一句话：她刚才在干嘛、有没有刚被人碰过、醒着睡着。"""
+        from .physio.engine import EVENT_LABEL
+
+        parts = []
+        if s.get("sleepSince") is not None:
+            parts.append("正睡着")
+        last = s.get("last") or {}
+        best = None
+        for k, at in last.items():
+            try:
+                t = int(at or 0)
+            except (TypeError, ValueError):
+                continue
+            age = (now - t) / 60_000.0
+            if 0 <= age <= 30 and (best is None or t > best[1]):
+                best = (k, t)
+        if best:
+            word = EVENT_LABEL.get(best[0], best[0])
+            mins = max(1, int((now - best[1]) / 60_000))
+            parts.append(f"{mins}分钟前刚{word}" if mins >= 2 else f"刚刚{word}")
+        act = (s.get("activity") or {}).get("recent") or {}
+        lvl = act.get("level")
+        try:
+            lvl = int(lvl or 0)
+        except (TypeError, ValueError):
+            lvl = 0
+        if lvl >= 2:
+            parts.append("在动来动去")
+        return "，".join(parts[:3])
+
     async def _narrate_vitals(self, event: AstrMessageEvent, s: dict, now: int) -> str:
         """体征到了值得说一句的程度，就交给指定模型写一句旁白；失败返回空串。"""
         spec = self._cfg_str("vitals_narrator", "").strip()
@@ -566,8 +600,10 @@ class PhysioPlugin(Star):
         v = vitals_of(s, now, r18=self._r18())
         if not worth_narrating(v):
             return ""
-        # 同一体征签名在缓存有效期内直接复用，省一次模型调用
-        sig = (v.get("hrLevel"), v.get("breathLevel"), v.get("thermal"))
+        scene = self._narrate_scene(s, now)
+        # 同一体征+场景签名在缓存有效期内直接复用，省一次模型调用
+        sig = (v.get("hrLevel"), v.get("breathLevel"), v.get("thermal"),
+               scene, s.get("sleepSince") is not None)
         cached = self._narrate_cache.get(key)
         if cached and cached[0] == sig and now - cached[1] < 300_000:
             return cached[2]
@@ -578,7 +614,7 @@ class PhysioPlugin(Star):
         async def call(prompt: str, system: str) -> str:
             return await self._llm_once(event, spec, prompt, system)
 
-        text = await narrate(v, call)
+        text = await narrate(v, call, scene=scene)
         if text:
             self._narrate_at[key] = now
             self._narrate_cache[key] = (sig, now, text)

@@ -1,4 +1,4 @@
-# 生理状态（AstrBot 插件 v0.4.4）
+# 生理状态（AstrBot 插件 v0.5.0）
 
 [![GitHub](https://img.shields.io/badge/GitHub-lelecz%2Fastrbot_plugin_physio-blue?logo=github)](https://github.com/lelecz/astrbot_plugin_physio)
 
@@ -131,7 +131,26 @@ cp -r astrbot_plugin_physio /path/to/AstrBot/data/plugins/
 status eat drink coffee medicine activity toilet env sleep wake relax pet
 praise scold painkiller heat period conceive birth protect test clock
 intimacy sense taste smell set event keep_sleeping fill clean
+shower brush mark cry laugh vomit sick
 ```
+
+- `shower` 洗澡：写 lastWash，压力 -9、心情 +2.2，体表细节（身上黏/头发油）随之清爽
+- `brush` 刷牙：写 lastBrush，口气恢复清新
+- `mark` 留痕：`markKind=hickey/bite/scratch/bruise/lip/rope` + `days`（默认 2 天，自动淡掉）；
+  R18 关闭时吻痕/咬痕/勒痕不出现在描述里
+- `cry` / `laugh` / `vomit` / `sick`：哭（嗓子哑、眼睛肿，几小时后自己恢复）/ 笑 / 吐 / 生病
+
+## 体表与痕迹（v0.5.0）
+
+`physio/surface.py` 纯派生一群体表细节，自动进 describe / prompt，不动存档主结构：
+
+- **脸色**：发烧发红、虚弱发白、唤起泛红
+- **嗓音**：刚哭过发哑、感冒鼻音重、困到字黏在一起、低落不想出声
+- **眼睛**：哭肿带水光、困到眨得慢
+- **身上/头发**：距上次洗澡越久越黏越油
+- **口气**：距上次刷牙超过 14 小时不清新
+- **痕迹（marks）**：唯一带过期的体表状态，`action="mark"` 留下，按天数自己淡掉
+- **微动作建议**：按当前状态挑 2-3 个身体小动作（揉眼睛/捂肚子/攥衣角…）供模型取用
 
 ## 落盘
 
@@ -215,3 +234,10 @@ data/plugin_data/astrbot_plugin_physio/<会话>.json
   `_trim_cache` 覆盖旁白缓存、`terminate` 先落盘未写缓冲。57 项单测
 - v0.4.4：两个安全修复——面板所有动态文本统一 HTML 转义（防模型/用户往事件 note 塞脚本的 XSS）；
   R18 关闭时体征不再把 arousal 算进心率/呼吸/体感（防止从「心跳很快」反推唤起）。60 项单测
+- v0.5.0：体表与痕迹系统（`physio/surface.py`）——
+  纯派生的体表细节（脸色/嗓音/眼睛/身上/头发/口气）进 describe 与 prompt；
+  新动作 `shower` 洗澡、`brush` 刷牙（写 lastWash/lastBrush 时间戳，体表跟着变清爽）；
+  新动作 `mark` 留痕（吻痕/咬痕/抓痕/淤青/咬破唇/勒痕，带天数自动淡掉，R18 关闭时隐藏亲密类痕迹）；
+  微动作建议池（按状态给模型 2-3 个身体小动作候选，分数排序保证稳定）；
+  旁白模型增加场景输入（刚做过什么/是否睡着/是否在动），写得更有着落；
+  面板加痕迹标签与「留痕」按钮行，动作加洗澡/刷牙。72 项单测

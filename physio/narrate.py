@@ -44,15 +44,17 @@ def worth_narrating(v: Optional[dict]) -> bool:
     )
 
 
-def build_prompt(v: dict) -> str:
+def build_prompt(v: dict, scene: str = "") -> str:
     """把体征编码成给模型的事实，不直接给数字，给『分级』。"""
-    return (
+    body = (
         "角色此刻的体征：\n"
         f"- 心跳：{v.get('hrLevel', '平稳')}\n"
         f"- 呼吸：{v.get('breathLevel', '匀匀的')}\n"
         f"- 体感：{v.get('thermal', '不冷不热')}\n"
-        "请只写一句她身体此刻的感觉。"
     )
+    if scene:
+        body += f"- 眼下：{scene}\n"
+    return body + "请只写一句她身体此刻的感觉。"
 
 
 _STRIP = re.compile(r"[\"'“”‘’\n\r]+")
@@ -76,12 +78,13 @@ async def narrate(
     v: Optional[dict],
     llm_call: Callable[[str, str], Awaitable[str]],
     *,
+    scene: str = "",
     timeout: float = 8.0,
 ) -> str:
     """体征 → 一句话旁白。不值得说、调用失败、超时，都返回空串。"""
     if not worth_narrating(v):
         return ""
-    prompt = build_prompt(v or {})
+    prompt = build_prompt(v or {}, scene)
     try:
         raw = await asyncio.wait_for(llm_call(prompt, NARRATE_SYSTEM), timeout=timeout)
     except Exception:  # noqa: BLE001

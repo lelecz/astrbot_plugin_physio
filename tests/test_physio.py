@@ -113,8 +113,12 @@ _install_fake_astrbot()
 
 import astrbot_plugin_physio.main as m  # noqa: E402
 from astrbot_plugin_physio.physio.engine import (  # noqa: E402
-    act, fresh, record_event, save, tick, fever_of, sick_risk,
+    act, describe, fresh, migrate, prompt_text, record_event, save, tick, fever_of, sick_risk,
 )
+from astrbot_plugin_physio.physio.surface import surface_of, tips_of  # noqa: E402
+
+HOUR = 3_600_000
+DAY = 86_400_000
 
 # 不往仓库目录里写状态
 m._data_dir = lambda: tempfile.mkdtemp(prefix="physio_test_")
@@ -720,6 +724,124 @@ class NarrateTests(unittest.TestCase):
             raise RuntimeError("boom")
         out = asyncio.run(narrate({"hrLevel": "很快", "breathLevel": "匀匀的", "thermal": "不冷不热"}, llm))
         self.assertEqual(out, "")
+
+
+class SurfaceTests(unittest.TestCase):
+    def _fresh(self):
+        return fresh(int(time.time() * 1000))
+
+    def test_surface_clean_after_shower(self):
+        s = self._fresh()
+        now = int(time.time() * 1000)
+        act(s, "shower", {"now": now})
+        sf = surface_of(s, now + HOUR, r18=True)
+        self.assertEqual(sf["skin"], "")
+        self.assertEqual(sf["hair"], "")
+
+    def test_surface_grimy_when_never_washed(self):
+        s = self._fresh()
+        s["lastWash"] = 0
+        now = int(time.time() * 1000)
+        sf = surface_of(s, now, r18=True)
+        self.assertIn("黏", sf["skin"])
+        self.assertIn("油", sf["hair"])
+
+    def test_shower_then_brush_updates(self):
+        s = self._fresh()
+        now = int(time.time() * 1000)
+        act(s, "brush", {"now": now})
+        from physio.surface import surface_of  # noqa: F401
+        sf = surface_of(s, now, r18=True)
+        self.assertEqual(sf["breath"], "")
+
+    def test_cry_hoarse_voice_then_recover(self):
+        s = self._fresh()
+        now = int(time.time() * 1000)
+        act(s, "cry", {"now": now})
+        sf = surface_of(s, now, r18=True)
+        self.assertTrue(sf["voice"])
+        sf2 = surface_of(s, now + 4 * HOUR, r18=True)
+        self.assertEqual(sf2["voice"], "")
+
+    def test_mark_added_and_expires(self):
+        s = self._fresh()
+        now = int(time.time() * 1000)
+        act(s, "mark", {"now": now, "markKind": "hickey", "days": 2})
+        sf = surface_of(s, now, r18=True)
+        self.assertEqual(len(sf["marks"]), 1)
+        self.assertEqual(sf["marks"][0]["kind"], "hickey")
+        # 到期自动消失
+        sf2 = surface_of(s, now + 3 * DAY, r18=True)
+        self.assertEqual(sf2["marks"], [])
+
+    def test_mark_bad_kind_falls_back(self):
+        s = self._fresh()
+        now = int(time.time() * 1000)
+        r = act(s, "mark", {"now": now, "markKind": "不认识的"})
+        self.assertTrue(r.get("ok") is not False)
+        self.assertTrue(surface_of(s, now, r18=True)["marks"])
+
+    def test_mark_r18_off_hides_intimate_marks(self):
+        s = self._fresh()
+        now = int(time.time() * 1000)
+        act(s, "mark", {"now": now, "markKind": "hickey", "days": 2})
+        act(s, "mark", {"now": now, "markKind": "bruise", "days": 2})
+        sf = surface_of(s, now, r18=False)
+        kinds = [m["kind"] for m in sf["marks"]]
+        self.assertNotIn("hickey", kinds)
+        self.assertIn("bruise", kinds)
+
+    def test_describe_and_prompt_contain_surface(self):
+        s = self._fresh()
+        s["lastWash"] = 0
+        s["sat"] = 10.0
+        now = int(time.time() * 1000)
+        d = describe(s, now, r18=True)
+        self.assertTrue(any("黏" in x for x in d["surface"]["lines"]))
+        pt = prompt_text(s, now, r18=True)
+        self.assertIn("体表：", pt)
+        self.assertIn("身体小动作", pt)
+
+    def test_tips_stable_and_bounded(self):
+        s = self._fresh()
+        now = int(time.time() * 1000)
+        s["drowsy"] = 85.0
+        s["cramps"] = 60.0
+        t1 = tips_of(s, now, r18=True)
+        t2 = tips_of(s, now, r18=True)
+        self.assertEqual(t1, t2)
+        self.assertTrue(2 <= len(t1) <= 3)
+
+    def test_migrate_keeps_marks_list(self):
+        now = int(time.time() * 1000)
+        raw = fresh(now)
+        raw["marks"] = "坏了"
+        m = migrate(raw, now)
+        self.assertEqual(m["marks"], [])
+        raw2 = fresh(now)
+        raw2["marks"] = [{"kind": "lip", "until": now + DAY}]
+        m2 = migrate(raw2, now)
+        self.assertEqual(len(m2["marks"]), 1)
+
+
+class NarrateSceneTests(unittest.TestCase):
+    def test_build_prompt_includes_scene(self):
+        from physio.narrate import build_prompt
+        p = build_prompt({"hrLevel": "很快", "breathLevel": "有点急促", "thermal": "有点发燥"},
+                         scene="刚刚被摸头")
+        self.assertIn("刚刚被摸头", p)
+
+    def test_narrate_passes_scene(self):
+        import asyncio
+        from physio.narrate import narrate
+        seen = {}
+        async def llm(p, s):
+            seen["p"] = p
+            return "胸口擂鼓"
+        out = asyncio.run(narrate({"hrLevel": "很快", "breathLevel": "匀匀的", "thermal": "不冷不热"},
+                                  llm, scene="10分钟前刚吃咖啡"))
+        self.assertEqual(out, "胸口擂鼓")
+        self.assertIn("吃咖啡", seen["p"])
 
 
 class RegressionTests(unittest.TestCase):

@@ -179,6 +179,7 @@
   .tag::before { content: "# "; color: var(--fx-dim); }
   .tag.warn { color: var(--warn); border-color: #4a3a12; }
   .tag.bad { color: var(--bad); border-color: #4a1f2a; }
+  .tag.hot { color: var(--fx); border-color: rgba(0,255,156,.4); }
 
   /* 事件流 */
   .logstream { font-size: 12px; }
@@ -231,6 +232,7 @@
   <div class="pane">
     <h2>vitals</h2>
     <div id="vitals" class="vitals"></div>
+    <div id="marks" class="tags" style="margin-top:10px"></div>
   </div>
 
   <div class="pane">
@@ -251,6 +253,7 @@
   <div class="pane">
     <h2>exec</h2>
     <div id="actions" class="actions"></div>
+    <div id="marksBtns" class="actions" style="margin-top:8px"></div>
     <div id="log" class="log"></div>
   </div>
 </div>
@@ -299,7 +302,12 @@
     ["sleep", "睡觉"], ["wake", "醒来"], ["relax", "摸鱼"],
     ["pet", "摸头"], ["activity", "活动"], ["toilet", "厕所"],
     ["painkiller", "止痛药"], ["heat", "热水袋"], ["clean", "清理"],
+    ["shower", "洗澡"], ["brush", "刷牙"],
     ["cry", "哭"], ["laugh", "笑"], ["vomit", "吐"],
+  ];
+  const MARK_ACTIONS = [
+    ["hickey", "吻痕"], ["bite", "咬痕"], ["scratch", "抓痕"],
+    ["bruise", "淤青"], ["lip", "咬破唇"], ["rope", "勒痕"],
   ];
 
   function toneOf(key, v) {
@@ -357,6 +365,15 @@
       '</div>';
   }
 
+  function renderMarks(d) {
+    const sf = d.surface || {};
+    const list = sf.marks || [];
+    if (!list.length) { $("marks").innerHTML = ""; return; }
+    $("marks").innerHTML = list.map((m) =>
+      '<span class="tag hot">' + esc(m.label || m.kind || "痕迹") + '</span>'
+    ).join("");
+  }
+
   function render(d) {
     const v = d.values || {};
     const w = d.words || {};
@@ -365,6 +382,7 @@
     $("meta").textContent = [d.clock, d.asleep ? "SLEEP" : "AWAKE", d.env].filter(Boolean).join("  ·  ");
 
     renderVitals(d);
+    renderMarks(d);
 
     const tags = [];
     if (d.illness && d.illness !== "目前没有疾病症状") tags.push('<span class="tag warn">' + esc(d.illness) + "</span>");
@@ -455,6 +473,18 @@
     }
   }
 
+  async function doMark(kind) {
+    try {
+      logLine(true, "留痕迹中…");
+      const res = await api("act", { method: "POST", body: { session: current, action: "mark", markKind: kind } });
+      const body = res && res.data ? res : (res || {});
+      logLine(!!body.ok, (body.message || body.error || ""));
+      if (body.data) render(body.data);
+    } catch (e) {
+      logLine(false, e.message);
+    }
+  }
+
   async function doReset() {
     if (!current) return;
     if (!confirm("把「" + current + "」重置成刚出生？这会清掉现在的身体状态。")) return;
@@ -511,6 +541,13 @@
   $("actions").addEventListener("click", (e) => {
     const btn = e.target.closest("button[data-action]");
     if (btn) doAction(btn.dataset.action);
+  });
+  $("marksBtns").innerHTML = MARK_ACTIONS.map(([k, label]) =>
+    '<button data-mark="' + k + '">留' + label + "</button>"
+  ).join("");
+  $("marksBtns").addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-mark]");
+    if (btn) doMark(btn.dataset.mark);
   });
   $("refresh").addEventListener("click", () => load(current));
   $("reset").addEventListener("click", doReset);

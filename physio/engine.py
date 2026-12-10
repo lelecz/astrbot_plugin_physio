@@ -13,6 +13,7 @@ import random
 import time
 
 from .vitals import vitals_of, vitals_line
+from .surface import surface_of, surface_line, tips_of, MARK_KINDS
 from typing import Any, Optional
 
 HOUR = 3_600_000
@@ -101,12 +102,14 @@ EVENT_LABEL = {
     "intimacy": "亲密", "clock": "生物钟", "fill": "灌进来一些", "clean": "清理",
     "medicine": "吃药", "activity": "活动", "toilet": "去厕所", "env": "换环境",
     "cry": "哭", "laugh": "笑", "vomit": "呕吐", "sick": "生病",
+    "shower": "洗澡", "brush": "刷牙", "mark": "留下痕迹",
 }
 
 KIND_WORD = {
     "eat": "投喂", "drink": "递水", "coffee": "咖啡", "medicine": "吃药", "pet": "摸头",
     "praise": "夸", "scold": "凶", "painkiller": "止痛药", "heat": "热水袋",
     "intimacy": "亲密", "sense": "感官", "test": "验孕", "period": "记月经",
+    "shower": "洗澡", "brush": "刷牙", "mark": "痕迹",
 }
 
 DEFAULT_TZ_OFFSET_MIN = -480
@@ -300,17 +303,22 @@ def fresh(now: Optional[int] = None) -> dict:
         "contraception": "none",
         "sick": None,
         "lastColdCheck": now,
+        "lastWash": now - 5 * HOUR,
+        "lastBrush": now - 2 * HOUR,
+        "marks": [],
         "last": {
             "eat": None, "drink": None, "coffee": None, "sleep": None, "relax": None,
             "pet": None, "praise": None, "heat": None, "painkiller": None, "period": None,
             "conceive": None, "birth": None, "medicine": None, "activity": None,
-            "toilet": None, "event": None,
+            "toilet": None, "event": None, "shower": None, "brush": None,
+            "mark": None, "cry": None, "laugh": None, "vomit": None, "sick": None,
         },
         "total": {
             "eat": 0, "drink": 0, "coffee": 0, "sleep": 0, "relax": 0, "pet": 0,
             "praise": 0, "heat": 0, "painkiller": 0, "period": 0, "conceive": 0,
             "birth": 0, "test": 0, "medicine": 0, "activity": 0, "toilet": 0,
-            "event": 0,
+            "event": 0, "shower": 0, "brush": 0, "mark": 0,
+            "cry": 0, "laugh": 0, "vomit": 0, "sick": 0,
         },
     }
 
@@ -333,6 +341,13 @@ def migrate(raw: dict, now: Optional[int] = None) -> dict:
     for k in KEYS:
         if not _finite(base.get(k)):
             base[k] = 85.0 if k == "immunity" else 0.0
+    # 体表相关的脏数据兜底
+    if not isinstance(base.get("marks"), list):
+        base["marks"] = []
+    base["marks"] = [m for m in base["marks"] if isinstance(m, dict)][-8:]
+    for k in ("lastWash", "lastBrush"):
+        if not _finite(base.get(k)):
+            base[k] = now
     base["v"] = 8
     return base
 
@@ -1752,6 +1767,36 @@ def act(s: dict, kind: str, opts: Optional[dict] = None) -> dict:
         touched("clean")
         text = "清理干净了，里面空下来" if before > 0 else "本来就不脏"
 
+    elif kind == "shower":
+        s["lastWash"] = now
+        s["stress"] = clamp(_num(s["stress"]) - 9)
+        s["energy"] = clamp(_num(s["energy"]) - 4)
+        adjust_mood(s, 2.2)
+        touched("shower")
+        text = "冲了个热水澡，身上松下来，皮肉都清爽了"
+
+    elif kind == "brush":
+        s["lastBrush"] = now
+        adjust_mood(s, 1.2)
+        touched("brush")
+        text = "刷过牙，嘴里清清爽爽的"
+
+    elif kind == "mark":
+        mk = str(opts.get("markKind") or opts.get("what") or "other").lower()
+        if mk not in MARK_KINDS:
+            mk = "other"
+        days = _num(opts.get("days"), 2.0)
+        days = max(0.2, min(30.0, days))
+        label, line = MARK_KINDS[mk]
+        marks = [m for m in (s.get("marks") or []) if isinstance(m, dict)]
+        marks.append({
+            "kind": mk, "label": label, "line": line, "at": now,
+            "days": round(days, 1), "until": now + int(days * DAY),
+        })
+        s["marks"] = marks[-8:]
+        touched("mark")
+        text = f"留下了痕迹：{label}（大约 {days:g} 天会淡掉）"
+
     elif kind == "set":
         field = str(opts.get("setField") or "")
         val = opts.get("setValue")
@@ -1938,6 +1983,11 @@ def describe(s: dict, now: Optional[int] = None, r18: bool = True) -> dict:
         feels.append(f"呼吸{_v['breathLevel']}")
     if _v["thermal"] in ("冷得发抖", "有点发冷", "有点发燥", "闷得发烫"):
         feels.append(f"身上{_v['thermal']}")
+    _sf = surface_of(s, now, r18=r18)
+    for x in _sf["lines"][:2]:
+        feels.append(x)
+    for _m in _sf["marks"][:1]:
+        feels.append(_m.get("line") or _m.get("label") or "")
     if st >= 70: feels.append("心里绷得紧")
     if _num(s["anger"]) >= 55: feels.append("火气还没消")
     if _num(s["sadness"]) >= 55: feels.append("胸口压着委屈")
@@ -2027,6 +2077,8 @@ def describe(s: dict, now: Optional[int] = None, r18: bool = True) -> dict:
         "illnessLine": illness_line,
         "sickRisk": sick_risk(s, now),
         "vitals": _v,
+        "surface": _sf,
+        "tips": tips_of(s, now, r18=r18),
         "envLine": env_line,
         "cycleLine": cycle_line, "cycleExtra": " · ".join(extra),
         "sleepQualityWord": sleep_word, "sleepQualityTone": sleep_tone, "sleepQualityLine": sleep_line,
@@ -2087,6 +2139,13 @@ def prompt_text(s: dict, now: Optional[int] = None, r18: bool = True) -> str:
             f"体征：{vitals_line(_vt)}"
             "（这是身体的真实反应，用身体的话带出来就行，别写成播报）"
         )
+    _sf = d.get("surface") or {}
+    _sl = surface_line(_sf)
+    if _sl:
+        lines.append("体表：" + _sl + "（是真写在身上的细节，写两三条就够，别一口气全念完）")
+    _tp = d.get("tips") or []
+    if _tp:
+        lines.append("身体小动作（挑一两个顺手用，不用每条都写、也不用每轮都提）：" + "；".join(_tp))
     if warn:
         lines.append("要留意：" + "；".join(warn) + "。")
     lines.append(f"心里：{mood_text}。")
@@ -2149,6 +2208,8 @@ def prompt_text(s: dict, now: Optional[int] = None, r18: bool = True) -> str:
         "拿不准就不传 changes，插件会按 kind 给个平均（eat 约 +20 饱食、drink 约 +16 水分、injury 约 +25 酸痛）。kind：eat 吃 / drink 喝 / medicine 吃药 / injury 受伤 / sense 感官 / activity 活动 / other 其他。",
         "药名不用管插件认不认识：布洛芬、蒙脱石散、感冒灵、褪黑素，你自己知道它管什么，就把该变的地方用 changes 改掉。action=\"medicine\" 只负责把「吃了药」记下来、顺便推进感冒病程，它不判断药效。",
         "饿了渴了困了累了疼了，可以顺手调 physio（eat/drink/coffee/sleep/wake/relax/pet/painkiller/heat/period/conceive/birth/protect/test）；状态差的时候话变短、火气上来一点，被投喂或睡过之后会缓过来。",
+        "身上黏了、头发油了、口气不清新，就调 physio(action=\\\"shower\\\") 洗澡，或 physio(action=\\\"brush\\\") 刷牙——不用自己把这些抹掉，洗完刷完体表细节会跟着变。",
+        "亲热完想留下痕迹（吻痕、咬痕、抓痕、淤青、嘴唇破了、勒痕），调 physio(action=\\\"mark\\\", markKind=hickey/bite/scratch/bruise/lip/rope, days=2)，它会自己淡掉；没调过就别凭空写身上有印子。",
         "生物钟到点她会自己躺下、早上自己醒；被哄睡默认躺 4 小时，醒来还是按生物钟走。困成这样的时候别硬撑，也别装作精神很好。",
         "睡着的时候不要假装吃到、摸到、闻到——她睡着就真的没反应，醒了才知道。",
         "对方说的话里有「喂你」「摸摸头」「睡吧」「好笨」「好看」这类词时，身体会自动反应（不用你调工具），你只要顺着这个反应接话，别装作没发生。",
