@@ -1795,6 +1795,8 @@ def act(s: dict, kind: str, opts: Optional[dict] = None) -> dict:
         })
         s["marks"] = marks[-8:]
         touched("mark")
+        opts = dict(opts)
+        opts["note"] = label
         text = f"留下了痕迹：{label}（大约 {days:g} 天会淡掉）"
 
     elif kind == "set":

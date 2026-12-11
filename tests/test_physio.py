@@ -510,6 +510,20 @@ class ExportRedactionTests(unittest.TestCase):
     def tearDown(self):
         m.web_request = self._old_req
 
+    def test_export_redacts_intimate_marks(self):
+        p = m.PhysioPlugin(m.Context(), {"enable_r18": False})
+        p._dir = tempfile.mkdtemp(prefix="physio_exp_mk_")
+        s = fresh()
+        now = int(time.time() * 1000)
+        act(s, "mark", {"now": now, "markKind": "hickey", "days": 2})
+        act(s, "mark", {"now": now, "markKind": "bruise", "days": 2})
+        p._states["mk"] = s
+        m.web_request = _Req(query={"session": "mk"})
+        r = asyncio.run(p.api_export())
+        kinds = [x.get("kind") for x in r["state"].get("marks") or []]
+        self.assertNotIn("hickey", kinds)
+        self.assertIn("bruise", kinds)
+
     def test_export_redacted_when_r18_off(self):
         p = m.PhysioPlugin(m.Context(), {"enable_r18": False})
         p._dir = tempfile.mkdtemp(prefix="physio_exp_")
@@ -811,6 +825,24 @@ class SurfaceTests(unittest.TestCase):
         t2 = tips_of(s, now, r18=True)
         self.assertEqual(t1, t2)
         self.assertTrue(2 <= len(t1) <= 3)
+
+    def test_mark_event_note_has_label(self):
+        s = self._fresh()
+        now = int(time.time() * 1000)
+        act(s, "mark", {"now": now, "markKind": "bite", "days": 1})
+        ev = s["events"][-1]
+        self.assertEqual(ev["kind"], "mark")
+        self.assertEqual(ev["note"], "咬痕")
+
+    def test_narrate_scene_bucketed_for_cache(self):
+        p = m.PhysioPlugin(m.Context(), {})
+        s = self._fresh()
+        now = int(time.time() * 1000)
+        act(s, "coffee", {"now": now - 7 * 60_000})
+        a = p._narrate_scene(s, now)
+        b = p._narrate_scene(s, now + 60_000)
+        self.assertEqual(a, b)
+        self.assertIn("十几分钟前", a)
 
     def test_migrate_keeps_marks_list(self):
         now = int(time.time() * 1000)

@@ -369,9 +369,15 @@
     const sf = d.surface || {};
     const list = sf.marks || [];
     if (!list.length) { $("marks").innerHTML = ""; return; }
-    $("marks").innerHTML = list.map((m) =>
-      '<span class="tag hot">' + esc(m.label || m.kind || "痕迹") + '</span>'
-    ).join("");
+    const now = Date.now();
+    $("marks").innerHTML = list.map((m) => {
+      let left = "";
+      if (m.until) {
+        const days = (m.until - now) / 86400000;
+        left = days >= 1 ? " · 剩" + Math.ceil(days) + "天" : " · 快淡了";
+      }
+      return '<span class="tag hot">' + esc(m.label || m.kind || "痕迹") + esc(left) + '</span>';
+    }).join("");
   }
 
   function render(d) {

@@ -1,4 +1,4 @@
-# 生理状态（AstrBot 插件 v0.5.0）
+# 生理状态（AstrBot 插件 v0.5.1）
 
 [![GitHub](https://img.shields.io/badge/GitHub-lelecz%2Fastrbot_plugin_physio-blue?logo=github)](https://github.com/lelecz/astrbot_plugin_physio)
 
@@ -241,3 +241,6 @@ data/plugin_data/astrbot_plugin_physio/<会话>.json
   微动作建议池（按状态给模型 2-3 个身体小动作候选，分数排序保证稳定）；
   旁白模型增加场景输入（刚做过什么/是否睡着/是否在动），写得更有着落；
   面板加痕迹标签与「留痕」按钮行，动作加洗澡/刷牙。72 项单测
+- v0.5.1：三个修复——R18 关闭时导出（export）里的亲密类痕迹（吻痕/咬痕/勒痕）现在也会被剔除；
+  体征旁白缓存签名里的「几分钟前」改成分桶（刚刚/十几分钟前/半小时内），缓存不再每轮失效、少烧 token；
+  mark 事件现在带上痕迹名（不再是一行空记录）。面板痕迹标签显示剩余天数。75 项单测

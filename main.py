@@ -57,7 +57,7 @@ SAFE_NOTE_KINDS = {
 }
 
 PLUGIN_NAME = "astrbot_plugin_physio"
-VERSION = "0.5.0"
+VERSION = "0.5.1"
 
 
 def _data_dir() -> str:
@@ -323,6 +323,10 @@ class PhysioPlugin(Star):
         env["smell"] = ""
         senses["env"] = env
         out["senses"] = senses
+        marks = out.get("marks")
+        if isinstance(marks, list):
+            out["marks"] = [m for m in marks if isinstance(m, dict)
+                            and m.get("kind") not in ("hickey", "bite", "rope")]
         return out
 
     def _redact_snapshot(self, data: dict) -> dict:
@@ -580,7 +584,13 @@ class PhysioPlugin(Star):
         if best:
             word = EVENT_LABEL.get(best[0], best[0])
             mins = max(1, int((now - best[1]) / 60_000))
-            parts.append(f"{mins}分钟前刚{word}" if mins >= 2 else f"刚刚{word}")
+            # 分钟数要分桶：签名带进缓存键，逐分钟变动会让旁白缓存永远命中不了
+            if mins <= 3:
+                parts.append(f"刚刚{word}")
+            elif mins < 20:
+                parts.append(f"十几分钟前{word}")
+            else:
+                parts.append(f"半小时内{word}")
         act = (s.get("activity") or {}).get("recent") or {}
         lvl = act.get("level")
         try:
