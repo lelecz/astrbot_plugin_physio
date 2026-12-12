@@ -70,7 +70,12 @@ def marks_of(s: dict, now: Optional[int] = None) -> list:
         if not isinstance(m, dict):
             continue
         until = _num(m.get("until"), 0)
-        if until and now >= until:
+        if until <= 0:
+            # 没存过期时间就按 at+days 现推；推不出来当它已经淡掉了，别永远挂着。
+            at = _num(m.get("at"), 0)
+            days = _num(m.get("days"), 0)
+            until = at + days * DAY if at > 0 and days > 0 else 0
+        if until <= 0 or now >= until:
             continue
         out.append(m)
     return out

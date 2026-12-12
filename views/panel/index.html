@@ -334,7 +334,11 @@
       if (method === "DELETE" && typeof bridge.apiDelete === "function") return bridge.apiDelete(path);
       if (method === "GET") return bridge.apiGet(path);
     }
-    const res = await fetch("/api/v1/plugins/extensions/astrbot_plugin_physio/" + path, opts);
+    // 没有 bridge 时的兜底：body 必须序列化，且要带 Content-Type，
+    // 否则 fetch 会把对象变成 "[object Object]"，后端解析失败，按钮全静默失效。
+    const init = { method, headers: { "Content-Type": "application/json" } };
+    if (method !== "GET" && opts.body !== undefined) init.body = JSON.stringify(opts.body);
+    const res = await fetch("/api/v1/plugins/extensions/astrbot_plugin_physio/" + path, init);
     return res.json();
   }
 

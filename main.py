@@ -9,8 +9,6 @@
 
 from __future__ import annotations
 
-import asyncio
-import asyncio
 import inspect
 import json
 import os
@@ -57,7 +55,7 @@ SAFE_NOTE_KINDS = {
 }
 
 PLUGIN_NAME = "astrbot_plugin_physio"
-VERSION = "0.5.1"
+VERSION = "0.5.2"
 
 
 def _data_dir() -> str:
@@ -302,6 +300,8 @@ class PhysioPlugin(Star):
     def _redact_events(self, evs) -> list:
         out = []
         for e in evs or []:
+            if not isinstance(e, dict):
+                continue
             if e.get("kind") in R18_EVENT_KINDS:
                 continue
             e = dict(e)
@@ -477,13 +477,14 @@ class PhysioPlugin(Star):
             if web_request is not None:
                 payload = await web_request.json(default={}) or {}
             session = str(payload.get("session") or "default")
+            key = self._key_of(session)
             action = str(payload.get("action") or "status")
             if action in ("intimacy", "fill") and not self._r18():
                 return {"ok": False, "error": "亲密类动作已被插件配置关闭"}
-            s = self._states.get(session)
+            s = self._states.get(key)
             if s is None:
-                s = load(self._file(session))
-                self._states[session] = s
+                s = load(self._file(key))
+                self._states[key] = s
             self._apply_config(s)
             now = int(time.time() * 1000)
             opts = {
@@ -516,11 +517,11 @@ class PhysioPlugin(Star):
                 "source": "webui",
             }
             r = act(s, action, opts)
-            save(self._file(session), s)
+            save(self._file(key), s)
             return {
                 "ok": r.get("ok") is not False,
                 "message": r.get("text") or "",
-                "data": self._snapshot(session),
+                "data": self._snapshot(key),
             }
         except Exception as e:  # noqa: BLE001
             logger.warning(f"[physio] WebUI 动作失败: {e}")

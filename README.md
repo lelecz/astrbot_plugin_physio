@@ -1,4 +1,4 @@
-# 生理状态（AstrBot 插件 v0.5.1）
+# 生理状态（AstrBot 插件 v0.5.2）
 
 [![GitHub](https://img.shields.io/badge/GitHub-lelecz%2Fastrbot_plugin_physio-blue?logo=github)](https://github.com/lelecz/astrbot_plugin_physio)
 
@@ -244,3 +244,8 @@ data/plugin_data/astrbot_plugin_physio/<会话>.json
 - v0.5.1：三个修复——R18 关闭时导出（export）里的亲密类痕迹（吻痕/咬痕/勒痕）现在也会被剔除；
   体征旁白缓存签名里的「几分钟前」改成分桶（刚刚/十几分钟前/半小时内），缓存不再每轮失效、少烧 token；
   mark 事件现在带上痕迹名（不再是一行空记录）。面板痕迹标签显示剩余天数。75 项单测
+- v0.5.2：五个健壮性修复——prompt 里洗澡/刷牙/留痕三句的调用示例转义多了一层反斜杠，模型容易照抄错参数，已修正；
+  面板在没有 bridge 时的 fetch 兜底会把对象直接塞进 body 且不带 Content-Type，导致按钮/重置/删除静默失效，已改为序列化 JSON；
+  存档里的列表字段（events/sleepPending/sleepLog/senses.log/archive.impressions/cycle.history/marks）统一做脏数据消毒，
+  解析坏存档时不再让面板整页读取失败；API 动作改用归一化后的会话 key，避免同一文件在内存里分裂成两份状态；
+  关键词表补了「洗澡」「刷牙」，说这几个词身体会自己反应。81 项单测

@@ -856,6 +856,55 @@ class SurfaceTests(unittest.TestCase):
         self.assertEqual(len(m2["marks"]), 1)
 
 
+class RobustnessTests(unittest.TestCase):
+    def test_prompt_action_examples_single_escaped(self):
+        # 洗澡/刷牙/留痕三句示例曾经多了一层反斜杠，模型容易照抄成带 \ 的参数
+        now = 1_800_000_000_000
+        txt = prompt_text(fresh(now), now, r18=True)
+        self.assertIn('action="shower"', txt)
+        self.assertIn('action="brush"', txt)
+        self.assertIn('action="mark"', txt)
+        self.assertNotIn('action=\\"', txt)
+
+    def test_migrate_sanitizes_dirty_lists(self):
+        now = int(time.time() * 1000)
+        raw = fresh(now)
+        raw["events"] = ["坏了", None, {"kind": "eat", "at": now, "label": "吃了"}]
+        raw["sleepPending"] = "x"
+        raw["sleepLog"] = [1, {"at": now}]
+        raw["senses"] = {"log": "oops", "env": {"what": "", "smell": "", "at": None}}
+        raw["archive"] = {"firsts": {}, "impressions": ["坏", {"at": now, "kind": "eat"}]}
+        raw["cycle"] = {"startAt": now, "length": 28, "periodDays": 5, "history": [28, "x", None]}
+        clean = migrate(raw, now)
+        self.assertEqual(len(clean["events"]), 1)
+        self.assertEqual(clean["sleepPending"], [])
+        self.assertEqual(clean["senses"]["log"], [])
+        self.assertEqual(len(clean["archive"]["impressions"]), 1)
+        self.assertEqual(clean["cycle"]["history"], [28])
+        # 下游不能再崩：描述和 prompt 都要能正常拼出来
+        self.assertIn("headline", describe(clean, now))
+        prompt_text(clean, now, r18=True)
+
+    def test_mark_without_until_expires(self):
+        from astrbot_plugin_physio.physio.surface import marks_of
+        now = 1_800_000_000_000
+        raw = fresh(now)
+        raw["marks"] = [{"kind": "lip", "at": now - DAY, "days": 1}]  # 早该淡了，却没写 until
+        clean = migrate(raw, now)
+        self.assertGreater(clean["marks"][0]["until"], 0)
+        self.assertEqual(marks_of(clean, now), [])
+        raw2 = fresh(now)
+        raw2["marks"] = [{"kind": "lip"}]
+        self.assertEqual(marks_of(migrate(raw2, now), now), [])
+
+    def test_api_session_key_normalized(self):
+        # 面板传非规范会话名时，内存 key 和磁盘文件必须落在同一个名字上，
+        # 否则同一份存档会分裂成两份状态，收尾落盘时互相覆盖。
+        p = m.PhysioPlugin(m.Context(), {})
+        self.assertEqual(p._key_of("a/b"), "a_b")
+        self.assertEqual(p._file("a/b"), p._file("a_b"))
+
+
 class NarrateSceneTests(unittest.TestCase):
     def test_build_prompt_includes_scene(self):
         from physio.narrate import build_prompt
@@ -969,6 +1018,22 @@ class PanelTests(unittest.TestCase):
         for token in ('id="reset"', 'id="delete"', 'id="export"',
                       'id="events"', "doReset", "doDelete", "doExport"):
             self.assertIn(token, self.html)
+
+    def test_api_fallback_serializes_body(self):
+        # 没有 bridge 时的 fetch 兜底必须把 body 序列化并带 Content-Type，
+        # 否则按钮/重置/删除会静默失效。
+        self.assertIn("JSON.stringify(opts.body)", self.html)
+        self.assertIn('"Content-Type": "application/json"', self.html)
+
+
+class KeywordRulesTests(unittest.TestCase):
+    def test_keyword_shower_and_brush(self):
+        from astrbot_plugin_physio.physio.lexicon import match_rules
+        now = int(time.time() * 1000)
+        shower = match_rules("我去洗个澡再来", None, now, {})
+        self.assertTrue(any(h["rule"]["action"] == "shower" for h in shower))
+        brush = match_rules("先去刷牙", None, now, {})
+        self.assertTrue(any(h["rule"]["action"] == "brush" for h in brush))
 
 
 if __name__ == "__main__":

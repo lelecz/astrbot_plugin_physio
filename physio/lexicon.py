@@ -65,6 +65,14 @@ DEFAULT_RULES = [
         "id": "toilet", "label": "厕所", "action": "toilet", "cooldown": 120,
         "words": ["上厕所", "去厕所", "尿尿", "憋不住"],
     },
+    {
+        "id": "shower", "label": "洗澡", "action": "shower", "cooldown": 600,
+        "words": ["洗澡", "洗个澡", "去洗个澡", "冲个澡", "冲个凉", "泡个澡"],
+    },
+    {
+        "id": "brush", "label": "刷牙", "action": "brush", "cooldown": 300,
+        "words": ["刷牙", "刷个牙", "去刷牙", "漱漱口"],
+    },
 ]
 
 

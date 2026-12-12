@@ -183,6 +183,14 @@ def _finite(v: Any) -> bool:
         return False
 
 
+def _dict_list(v, limit: int = 0) -> list:
+    """把存档里的列表字段收成 list[dict]，防止脏数据把下游遍历/渲染弄崩。"""
+    if not isinstance(v, list):
+        return []
+    out = [x for x in v if isinstance(x, dict)]
+    return out[-limit:] if limit > 0 else out
+
+
 def _bucket(key: str, v: float) -> int:
     cuts = CUTS.get(key, CUTS["sat"])
     i = 0
@@ -341,10 +349,40 @@ def migrate(raw: dict, now: Optional[int] = None) -> dict:
     for k in KEYS:
         if not _finite(base.get(k)):
             base[k] = 85.0 if k == "immunity" else 0.0
+    # 列表字段兜底：存档被手改坏或旧版本残留时，这些列表会被直接遍历/渲染，
+    # 混进字符串或 None 会让面板读取和 prompt 拼装直接抛异常。
+    base["events"] = _dict_list(base.get("events"), 400)
+    base["sleepPending"] = _dict_list(base.get("sleepPending"), 5)
+    base["sleepLog"] = _dict_list(base.get("sleepLog"), 60)
+    base["stressEvents"] = _dict_list(base.get("stressEvents"), 60)
+    for _k, _lim in (("senses", 60), ("archive", 200)):
+        _d = base.get(_k)
+        if isinstance(_d, dict):
+            _field = "log" if _k == "senses" else "impressions"
+            _rows = _dict_list(_d.get(_field), _lim)
+            if _field == "impressions":
+                # 印象条目要拼成一句「最近印象比较深的：…」，缺 at/kind 的条目进去就会崩
+                _rows = [r for r in _rows if _finite(r.get("at")) and isinstance(r.get("kind"), str)]
+            _d[_field] = _rows
+    _cyc = base.get("cycle")
+    if isinstance(_cyc, dict):
+        _h = _cyc.get("history")
+        _cyc["history"] = [x for x in _h if _finite(x)] if isinstance(_h, list) else []
     # 体表相关的脏数据兜底
     if not isinstance(base.get("marks"), list):
         base["marks"] = []
-    base["marks"] = [m for m in base["marks"] if isinstance(m, dict)][-8:]
+    clean_marks = []
+    for m in base["marks"]:
+        if not isinstance(m, dict):
+            continue
+        at = _num(m.get("at"), 0)
+        days = _num(m.get("days"), 0)
+        until = _num(m.get("until"), 0)
+        if not _finite(until) or until <= 0:
+            # 缺了过期时间：能按 at+days 推就推，推不出来就直接判过期
+            m["until"] = int(at + days * DAY) if at > 0 and days > 0 else int(now)
+        clean_marks.append(m)
+    base["marks"] = clean_marks[-8:]
     for k in ("lastWash", "lastBrush"):
         if not _finite(base.get(k)):
             base[k] = now
@@ -2210,8 +2248,8 @@ def prompt_text(s: dict, now: Optional[int] = None, r18: bool = True) -> str:
         "拿不准就不传 changes，插件会按 kind 给个平均（eat 约 +20 饱食、drink 约 +16 水分、injury 约 +25 酸痛）。kind：eat 吃 / drink 喝 / medicine 吃药 / injury 受伤 / sense 感官 / activity 活动 / other 其他。",
         "药名不用管插件认不认识：布洛芬、蒙脱石散、感冒灵、褪黑素，你自己知道它管什么，就把该变的地方用 changes 改掉。action=\"medicine\" 只负责把「吃了药」记下来、顺便推进感冒病程，它不判断药效。",
         "饿了渴了困了累了疼了，可以顺手调 physio（eat/drink/coffee/sleep/wake/relax/pet/painkiller/heat/period/conceive/birth/protect/test）；状态差的时候话变短、火气上来一点，被投喂或睡过之后会缓过来。",
-        "身上黏了、头发油了、口气不清新，就调 physio(action=\\\"shower\\\") 洗澡，或 physio(action=\\\"brush\\\") 刷牙——不用自己把这些抹掉，洗完刷完体表细节会跟着变。",
-        "亲热完想留下痕迹（吻痕、咬痕、抓痕、淤青、嘴唇破了、勒痕），调 physio(action=\\\"mark\\\", markKind=hickey/bite/scratch/bruise/lip/rope, days=2)，它会自己淡掉；没调过就别凭空写身上有印子。",
+        "身上黏了、头发油了、口气不清新，就调 physio(action=\"shower\") 洗澡，或 physio(action=\"brush\") 刷牙——不用自己把这些抹掉，洗完刷完体表细节会跟着变。",
+        "亲热完想留下痕迹（吻痕、咬痕、抓痕、淤青、嘴唇破了、勒痕），调 physio(action=\"mark\", markKind=hickey/bite/scratch/bruise/lip/rope, days=2)，它会自己淡掉；没调过就别凭空写身上有印子。",
         "生物钟到点她会自己躺下、早上自己醒；被哄睡默认躺 4 小时，醒来还是按生物钟走。困成这样的时候别硬撑，也别装作精神很好。",
         "睡着的时候不要假装吃到、摸到、闻到——她睡着就真的没反应，醒了才知道。",
         "对方说的话里有「喂你」「摸摸头」「睡吧」「好笨」「好看」这类词时，身体会自动反应（不用你调工具），你只要顺着这个反应接话，别装作没发生。",
