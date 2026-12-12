@@ -1,4 +1,4 @@
-# 生理状态（AstrBot 插件 v0.5.2）
+# 生理状态（AstrBot 插件 v0.5.3）
 
 [![GitHub](https://img.shields.io/badge/GitHub-lelecz%2Fastrbot_plugin_physio-blue?logo=github)](https://github.com/lelecz/astrbot_plugin_physio)
 
@@ -249,3 +249,8 @@ data/plugin_data/astrbot_plugin_physio/<会话>.json
   存档里的列表字段（events/sleepPending/sleepLog/senses.log/archive.impressions/cycle.history/marks）统一做脏数据消毒，
   解析坏存档时不再让面板整页读取失败；API 动作改用归一化后的会话 key，避免同一文件在内存里分裂成两份状态；
   关键词表补了「洗澡」「刷牙」，说这几个词身体会自己反应。81 项单测
+- v0.5.3：五个 bug 修复——`main.py` 漏了 `import asyncio`，一秒内第二次落盘会抛 NameError，
+  工具连续调用直接失败、注入路径每轮刷 warning，已补；工具签名补 `mark_kind`，痕迹不再一律落成「一道痕迹」；
+  `migrate` 把被改坏的 `sick`/`pregnant`/`postpartum`/`lactating`/`archive.firsts` 收成空值，脏存档不再让面板和注入整页崩掉；
+  坏体温回退 36.5 而不是 0°C；`sleepSince` 有值但 `sleepUntil` 无效时直接当成醒来，不再原地空转两万次；
+  事件式喝水补上 `gutWater`，走胃里的缓冲而不是直接补水。86 项单测

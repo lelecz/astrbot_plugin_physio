@@ -1,7 +1,7 @@
 name: astrbot_plugin_physio
 display_name: 生理状态
 desc: 给机器人一副真的身体：饱食、水分、精力、困意、情绪、体温、疼痛、周期，随真实时间衰减并落盘；含功能：22项身体指标、4种病程、生命体征(心跳/呼吸/冷热)、体表细节与痕迹、微动作建议、可选的独立旁白模型；带 WebUI 面板
-version: v0.5.2
+version: v0.5.3
 author: 白龙娘
 repo: https://github.com/lelecz/astrbot_plugin_physio
 astrbot_version: ">=4.0"

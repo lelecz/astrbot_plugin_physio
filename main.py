@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 import json
 import os
@@ -55,7 +56,7 @@ SAFE_NOTE_KINDS = {
 }
 
 PLUGIN_NAME = "astrbot_plugin_physio"
-VERSION = "0.5.2"
+VERSION = "0.5.3"
 
 
 def _data_dir() -> str:
@@ -243,7 +244,7 @@ class PhysioPlugin(Star):
                 self._dirty.add(key)
                 try:
                     asyncio.get_running_loop().call_later(1.0, self._flush_one, key)
-                except RuntimeError:
+                except Exception:
                     pass
             return
         self._write(key, s)
@@ -732,6 +733,7 @@ class PhysioPlugin(Star):
         amount: float = 0,
         severity: float = -1,
         days: int = 0,
+        mark_kind: str = "",
         light: str = "",
         noise: str = "",
         ambient_temp: float = -999,
@@ -745,7 +747,7 @@ class PhysioPlugin(Star):
         event 是通用事件，用于吃药、吃东西、受伤、闻到气味这类需要你自己判断的事。
 
         Args:
-            action(string): 要做什么。status 查看 / eat 吃 / drink 喝 / coffee 咖啡 / medicine 吃药 / activity 活动 / toilet 厕所 / env 改环境 / sleep 睡 / wake 醒 / relax 摸鱼 / pet 被摸头 / painkiller 止痛药 / heat 热水袋 / period 记月经 / conceive 备孕 / birth 生产 / protect 换避孕方式 / test 验孕 / intimacy 亲密 / sense 感官 / set 改数值 / event 通用事件 / clean 清理 / fill 灌入 / cry 哭 / laugh 笑 / vomit 呕吐 / sick 生病
+            action(string): 要做什么。status 查看 / eat 吃 / drink 喝 / coffee 咖啡 / medicine 吃药 / activity 活动 / toilet 厕所 / env 改环境 / sleep 睡 / wake 醒 / relax 摸鱼 / pet 被摸头 / painkiller 止痛药 / heat 热水袋 / period 记月经 / conceive 备孕 / birth 生产 / protect 换避孕方式 / test 验孕 / intimacy 亲密 / sense 感官 / set 改数值 / event 通用事件 / clean 清理 / fill 灌入 / cry 哭 / laugh 笑 / vomit 呕吐 / sick 生病 / shower 洗澡 / brush 刷牙 / mark 留痕
             kind(string): event 用。类别：eat 吃 / drink 喝 / medicine 吃药 / injury 受伤 / sense 感官 / activity 活动 / other 其他。sick 动作也用 kind 指定病种：cold 感冒 / gastro 肠胃炎 / migraine 偏头痛 / hangover 宿醉
             what(string): event 用。发生了什么，例如「一碗牛肉面」「扭到脚踝」「布洛芬」
             changes(object): event 用。这件事让身体加减多少，例如 {"sat": 28, "hyd": 8}。只写增量；不传就按类别取平均
@@ -760,6 +762,7 @@ class PhysioPlugin(Star):
             amount(number): fill 用。灌进来多少
             severity(number): sick 用。刚病倒时有多种（1-100），不传默认 8
             days(number): sick 用。大概病几天（1-30），不传按病种模板随机
+            mark_kind(string): mark 用。痕迹种类：hickey 吻痕 / bite 咬痕 / scratch 抓痕 / bruise 淤青 / lip 嘴唇破了 / rope 勒痕 / other 其他
             light(string): env 用。bright / normal / dark
             noise(string): env 用。quiet / normal / loud
             ambient_temp(number): env 用。环境温度 °C
@@ -805,6 +808,7 @@ class PhysioPlugin(Star):
             "amount": amount or None,
             "severity": severity if severity >= 0 else None,
             "days": days or None,
+            "markKind": mark_kind or "",
             "light": light or None,
             "noise": noise or None,
             "ambientTemp": ambient_temp if ambient_temp > -100 else None,

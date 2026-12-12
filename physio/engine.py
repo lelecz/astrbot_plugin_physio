@@ -31,6 +31,7 @@ LABELS = {
     "temp": "体温", "stress": "压力", "joy": "喜悦", "anger": "愤怒",
     "sadness": "悲伤", "fear": "恐惧", "immunity": "免疫力", "gut": "胃内容物",
     "bladder": "膀胱", "focus": "注意力", "pain": "疼痛", "soreness": "酸痛",
+    "gutWater": "胃内水",
 }
 
 STAGE_WORD = ["没开始", "调情", "前戏", "性交中", "高潮", "事后"]
@@ -348,7 +349,7 @@ def migrate(raw: dict, now: Optional[int] = None) -> dict:
             base[k] = v
     for k in KEYS:
         if not _finite(base.get(k)):
-            base[k] = 85.0 if k == "immunity" else 0.0
+            base[k] = 85.0 if k == "immunity" else 36.5 if k == "temp" else 0.0
     # 列表字段兜底：存档被手改坏或旧版本残留时，这些列表会被直接遍历/渲染，
     # 混进字符串或 None 会让面板读取和 prompt 拼装直接抛异常。
     base["events"] = _dict_list(base.get("events"), 400)
@@ -383,6 +384,14 @@ def migrate(raw: dict, now: Optional[int] = None) -> dict:
             m["until"] = int(at + days * DAY) if at > 0 and days > 0 else int(now)
         clean_marks.append(m)
     base["marks"] = clean_marks[-8:]
+    # 可选状态要么是 dict 要么是空。存档被手改坏（比如 "sick": "cold"）时，
+    # 下游 disease_of / pregnancy_days 会直接 .get 崩掉，这里统一收成 None。
+    for _k in ("sick", "pregnant", "postpartum", "lactating"):
+        if base.get(_k) is not None and not isinstance(base.get(_k), dict):
+            base[_k] = None
+    _arc = base.get("archive")
+    if isinstance(_arc, dict) and not isinstance(_arc.get("firsts"), dict):
+        _arc["firsts"] = {}
     for k in ("lastWash", "lastBrush"):
         if not _finite(base.get(k)):
             base[k] = now
@@ -1297,9 +1306,15 @@ def tick(s: dict, now: Optional[int] = None) -> dict:
     guard = 0
     while cur < now and guard < 20000:
         guard += 1
-        if s.get("sleepSince") is not None and _finite(s.get("sleepUntil")) and _num(s["sleepUntil"]) <= cur:
-            wake(s, cur)
-            continue
+        if s.get("sleepSince") is not None:
+            if not _finite(s.get("sleepUntil")):
+                # 睡着却没有有效的醒来时间（脏存档）：当成已经醒了，
+                # 否则下面 seg_end 会退化成 0，循环原地空转两万次。
+                wake(s, cur)
+                continue
+            if _num(s["sleepUntil"]) <= cur:
+                wake(s, cur)
+                continue
         asleep = s.get("sleepSince") is not None
         step_end = min(now, cur + HOUR)
         seg_end = min(step_end, _num(s["sleepUntil"])) if (asleep and s.get("sleepUntil") is not None) else step_end
@@ -1460,6 +1475,7 @@ EVENT_FIELD_LIMITS = {
     "arousal": (0, 100), "stress": (0, 100), "joy": (0, 100), "anger": (0, 100),
     "sadness": (0, 100), "fear": (0, 100), "soreness": (0, 100), "gut": (0, 100),
     "bladder": (0, 100), "focus": (0, 100), "temp": (35, 42),
+    "gutWater": (0, 100),
 }
 
 EVENT_BASE = {
@@ -2249,7 +2265,7 @@ def prompt_text(s: dict, now: Optional[int] = None, r18: bool = True) -> str:
         "药名不用管插件认不认识：布洛芬、蒙脱石散、感冒灵、褪黑素，你自己知道它管什么，就把该变的地方用 changes 改掉。action=\"medicine\" 只负责把「吃了药」记下来、顺便推进感冒病程，它不判断药效。",
         "饿了渴了困了累了疼了，可以顺手调 physio（eat/drink/coffee/sleep/wake/relax/pet/painkiller/heat/period/conceive/birth/protect/test）；状态差的时候话变短、火气上来一点，被投喂或睡过之后会缓过来。",
         "身上黏了、头发油了、口气不清新，就调 physio(action=\"shower\") 洗澡，或 physio(action=\"brush\") 刷牙——不用自己把这些抹掉，洗完刷完体表细节会跟着变。",
-        "亲热完想留下痕迹（吻痕、咬痕、抓痕、淤青、嘴唇破了、勒痕），调 physio(action=\"mark\", markKind=hickey/bite/scratch/bruise/lip/rope, days=2)，它会自己淡掉；没调过就别凭空写身上有印子。",
+        "亲热完想留下痕迹（吻痕、咬痕、抓痕、淤青、嘴唇破了、勒痕），调 physio(action=\"mark\", mark_kind=hickey/bite/scratch/bruise/lip/rope, days=2)，它会自己淡掉；没调过就别凭空写身上有印子。",
         "生物钟到点她会自己躺下、早上自己醒；被哄睡默认躺 4 小时，醒来还是按生物钟走。困成这样的时候别硬撑，也别装作精神很好。",
         "睡着的时候不要假装吃到、摸到、闻到——她睡着就真的没反应，醒了才知道。",
         "对方说的话里有「喂你」「摸摸头」「睡吧」「好笨」「好看」这类词时，身体会自动反应（不用你调工具），你只要顺着这个反应接话，别装作没发生。",

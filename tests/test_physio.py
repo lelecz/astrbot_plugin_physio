@@ -904,6 +904,74 @@ class RobustnessTests(unittest.TestCase):
         self.assertEqual(p._key_of("a/b"), "a_b")
         self.assertEqual(p._file("a/b"), p._file("a_b"))
 
+    def test_persist_second_call_no_nameerror(self):
+        # _persist 一秒内的第二次会走 call_later 分支；以前 main.py 漏了
+        # import asyncio，这里会抛 NameError，工具连续调用直接失败。
+        p = m.PhysioPlugin(m.Context(), {})
+        p._dir = tempfile.mkdtemp(prefix="physio_persist_")
+
+        class _E:
+            unified_msg_origin = "persist_case"
+
+        ev = _E()
+        p._state(ev)
+        p._persist(ev)
+        p._persist(ev)  # 1 秒内第二次
+        self.assertIn("persist_case", p._dirty)
+
+    def test_tool_mark_kind_maps_to_marks(self):
+        # prompt 让模型传 markKind，工具签名以前没有这个参数，
+        # 参数被丢掉后所有痕迹都会落成 other。
+        p = m.PhysioPlugin(m.Context(), {})
+        p._dir = tempfile.mkdtemp(prefix="physio_mark_")
+
+        class _E:
+            unified_msg_origin = "mark_case"
+
+        asyncio.run(p.physio(_E(), action="mark", mark_kind="hickey"))
+        s = p._states["mark_case"]
+        self.assertEqual(s["marks"][-1]["kind"], "hickey")
+
+    def test_migrate_dirty_optional_states(self):
+        # sick/pregnant/postpartum/lactating 被手改坏成非 dict 时，
+        # 下游 disease_of / pregnancy_days 会 .get 崩掉。
+        now = int(time.time() * 1000)
+        raw = fresh(now)
+        raw["sick"] = "cold"
+        raw["pregnant"] = "yes"
+        raw["postpartum"] = 1
+        raw["lactating"] = []
+        raw["archive"]["firsts"] = "坏"
+        clean = migrate(raw, now)
+        self.assertIsNone(clean["sick"])
+        self.assertIsNone(clean["pregnant"])
+        self.assertIsNone(clean["postpartum"])
+        self.assertIsNone(clean["lactating"])
+        self.assertEqual(clean["archive"]["firsts"], {})
+        describe(clean, now)
+        prompt_text(clean, now, r18=True)
+        record_event(clean, "eat", note="x")  # touch_archive 不能再崩
+
+    def test_migrate_bad_temp_defaults_body_temp(self):
+        now = int(time.time() * 1000)
+        raw = fresh(now)
+        raw["temp"] = "坏"
+        self.assertAlmostEqual(migrate(raw, now)["temp"], 36.5, places=1)
+
+    def test_tick_invalid_sleep_until_does_not_spin(self):
+        # sleepSince 有值但 sleepUntil 无效时，旧逻辑会让分段原地空转，
+        # 循环两万次才退出。现在应该直接当成已经醒来。
+        now = int(time.time() * 1000)
+        raw = fresh(now - HOUR)
+        raw["sleepSince"] = now - HOUR
+        raw["sleepUntil"] = "坏"
+        raw["updated"] = now - HOUR
+        t0 = time.perf_counter()
+        tick(raw, now)
+        self.assertLess(time.perf_counter() - t0, 2.0)
+        self.assertIsNone(raw["sleepSince"])
+        self.assertEqual(raw["updated"], now)
+
 
 class NarrateSceneTests(unittest.TestCase):
     def test_build_prompt_includes_scene(self):
