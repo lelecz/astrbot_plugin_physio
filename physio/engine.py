@@ -157,6 +157,19 @@ DISEASES = {
                  "feel": "头又胀又晕，嘴里发苦"},
 }
 
+# 中文别名表：模型传中文时归一成英文 key，避免静默落到默认分支。
+DISEASE_ALIASES = {"感冒": "cold", "肠胃炎": "gastro", "偏头痛": "migraine", "宿醉": "hangover"}
+MARK_KIND_ALIASES = {
+    "吻痕": "hickey", "咬痕": "bite", "咬": "bite", "抓痕": "scratch", "抓伤": "scratch",
+    "淤青": "bruise", "淤": "bruise", "淤青印": "bruise", "嘴唇": "lip", "嘴唇破了": "lip",
+    "咬破的嘴唇": "lip", "勒痕": "rope", "痕迹": "other", "其他": "other",
+}
+MARK_POS_ALIASES = {
+    "脖子": "neck", "颈": "neck", "锁骨": "clavicle", "肩": "shoulder", "肩膀": "shoulder",
+    "肩头": "shoulder", "背": "back", "背上": "back", "腰": "waist", "腰侧": "waist",
+    "大腿": "thigh", "手腕": "wrist", "腕": "wrist",
+}
+
 
 # ── 基础工具 ──────────────────────────────────────────────
 
@@ -647,6 +660,18 @@ def sat_target_of(s: dict) -> float:
 
 LIGHT_WORD = {"bright": "亮着", "normal": "正常", "dark": "很暗"}
 NOISE_WORD = {"quiet": "很安静", "normal": "正常", "loud": "很吵"}
+
+# 中文别名：模型不一定照着英文枚举传，认下来再归一化，别静默落错分支。
+LIGHT_ALIASES = {"亮": "bright", "明亮": "bright", "正常": "normal", "暗": "dark", "黑暗": "dark", "很暗": "dark"}
+NOISE_ALIASES = {"安静": "quiet", "正常": "normal", "吵": "loud", "很吵": "loud", "吵闹": "loud"}
+
+
+def _norm_word(v: Any, aliases: dict, canonical: tuple) -> str:
+    """小写、去空格后先查别名表，再认原始英文 key；都不认得返回空串。"""
+    if not isinstance(v, str):
+        return ""
+    key = v.strip().lower()
+    return aliases.get(key) or (key if key in canonical else "")
 
 
 def env_of(s: dict) -> dict:
@@ -1591,8 +1616,10 @@ def act(s: dict, kind: str, opts: Optional[dict] = None) -> dict:
 
     elif kind == "env":
         env = s.setdefault("env", {"light": "normal", "noise": "normal", "temp": 22})
-        if opts.get("light") in LIGHT_WORD: env["light"] = opts["light"]
-        if opts.get("noise") in NOISE_WORD: env["noise"] = opts["noise"]
+        _l = _norm_word(opts.get("light"), LIGHT_ALIASES, ("bright", "normal", "dark"))
+        _n = _norm_word(opts.get("noise"), NOISE_ALIASES, ("quiet", "normal", "loud"))
+        if _l: env["light"] = _l
+        if _n: env["noise"] = _n
         if _finite(opts.get("ambientTemp")): env["temp"] = clamp(_num(opts.get("ambientTemp")), -20, 45)
         touched("env")
         text = f"环境：光线{env['light']}、周围{env['noise']}、{env['temp']}°C"
@@ -1672,6 +1699,7 @@ def act(s: dict, kind: str, opts: Optional[dict] = None) -> dict:
             cur = disease_of(s)
             return {"ok": False, "text": f"已经在病了（{cur['label'] if cur else '不适'}），先养好再说", "state": s}
         dtype = str(opts.get("eventKind") or opts.get("what") or "cold").strip().lower()
+        dtype = DISEASE_ALIASES.get(dtype, dtype)  # 模型可能传中文病名（肠胃炎…）
         if dtype not in DISEASES:
             dtype = "cold"
         start_sick(s, dtype, now, severity=opts.get("severity"), days=opts.get("days"))
@@ -1836,12 +1864,15 @@ def act(s: dict, kind: str, opts: Optional[dict] = None) -> dict:
         text = "刷过牙，嘴里清清爽爽的"
 
     elif kind == "mark":
-        mk = str(opts.get("markKind") or opts.get("what") or "other").lower()
+        mk = str(opts.get("markKind") or opts.get("what") or "other").strip().lower()
+        # 模型可能直接传中文（吻痕/咬痕…），认下来，别静默落 other
+        mk = MARK_KIND_ALIASES.get(mk, mk)
         if mk not in MARK_KINDS:
             mk = "other"
         days = _num(opts.get("days"), 2.0)
         days = max(0.2, min(30.0, days))
-        pos = str(opts.get("markPos") or "").lower()
+        pos = str(opts.get("markPos") or "").strip().lower()
+        pos = MARK_POS_ALIASES.get(pos, pos)  # 中文位置（脖子/手腕…）归一成 key
         if pos not in MARK_POS:
             pos = MARK_POS_DEFAULT.get(mk, "")
         label, _sense = MARK_KINDS[mk]

@@ -56,7 +56,7 @@ SAFE_NOTE_KINDS = {
 }
 
 PLUGIN_NAME = "astrbot_plugin_physio"
-VERSION = "0.5.4"
+VERSION = "0.5.5"
 DAY = 86_400_000
 
 
@@ -569,9 +569,18 @@ class PhysioPlugin(Star):
             }
             r = act(s, action, opts)
             save(self._file(key), s)
+            text = r.get("text") or ""
+            if action == "status" and r.get("ok") is not False:
+                # engine 的 status 分支不产文本，补一句和工具返回一致的状态句
+                d = describe(s, now, r18=self._r18())
+                n = d["数值"]
+                text = (
+                    f"{d['headline']}。体温 {n['temp']}°C · 压力 {n['stress']} ·"
+                    f" {d['illnessLine']}。{d['envLine']}。{d['cycleLine']}。"
+                )
             return {
                 "ok": r.get("ok") is not False,
-                "message": r.get("text") or "",
+                "message": text,
                 "data": self._snapshot(key),
             }
         except Exception as e:  # noqa: BLE001
@@ -793,8 +802,8 @@ class PhysioPlugin(Star):
 
         action=status 只看；eat/drink/coffee/sleep/wake/relax/pet/painkiller/heat/period/
         conceive/birth/protect/test/clean/fill/cry/laugh/vomit 是固定动作；sick 是主动生病，
-        kind 传 cold/gastro/migraine/hangover 选病种，severity 给多重、days 给几天——'
-        '什么时候病、病多重、病几天，都由你自己判断，插件不会替你抽签；
+        kind 传 cold/gastro/migraine/hangover 选病种，severity 给多重、days 给几天——
+        什么时候病、病多重、病几天，都由你自己判断，插件不会替你抽签；
         event 是通用事件，用于吃药、吃东西、受伤、闻到气味这类需要你自己判断的事。
 
         Args:

@@ -1160,6 +1160,70 @@ class PanelTests(unittest.TestCase):
         self.assertIn('"Content-Type": "application/json"', self.html)
 
 
+class ModelDecisionTests(unittest.TestCase):
+    """模型按 docstring 传参时会踩的坑：中文别名、大小写、docstring 残留。"""
+
+    def test_mark_kind_chinese_alias(self):
+        now = int(time.time() * 1000)
+        s = fresh(now)
+        r = act(s, "mark", {"now": now, "markKind": "吻痕"})
+        self.assertTrue(r["ok"])
+        self.assertEqual(s["marks"][-1]["kind"], "hickey")
+        self.assertIn("吻痕", r["text"])
+
+    def test_mark_kind_case_insensitive(self):
+        now = int(time.time() * 1000)
+        s = fresh(now)
+        act(s, "mark", {"now": now, "markKind": "HicKey"})
+        self.assertEqual(s["marks"][-1]["kind"], "hickey")
+
+    def test_mark_pos_chinese_alias(self):
+        now = int(time.time() * 1000)
+        s = fresh(now)
+        act(s, "mark", {"now": now, "markKind": "勒痕", "markPos": "手腕"})
+        self.assertEqual(s["marks"][-1]["kind"], "rope")
+        self.assertEqual(s["marks"][-1]["pos"], "wrist")
+
+    def test_sick_kind_chinese_alias(self):
+        now = int(time.time() * 1000)
+        s = fresh(now)
+        act(s, "sick", {"now": now, "eventKind": "肠胃炎", "days": 2})
+        self.assertEqual(s["sick"]["type"], "gastro")
+        self.assertEqual(s["sick"]["daysTotal"], 2)
+
+    def test_env_chinese_words(self):
+        now = int(time.time() * 1000)
+        s = fresh(now)
+        r = act(s, "env", {"now": now, "light": "暗", "noise": "安静"})
+        self.assertTrue(r["ok"])
+        self.assertEqual(s["env"]["light"], "dark")
+        self.assertEqual(s["env"]["noise"], "quiet")
+
+    def test_env_invalid_word_ignored(self):
+        now = int(time.time() * 1000)
+        s = fresh(now)
+        act(s, "env", {"now": now, "light": "bright"})
+        before = dict(s["env"])
+        act(s, "env", {"now": now, "light": "乱写的"})
+        self.assertEqual(s["env"]["light"], before["light"])
+
+    def test_tool_docstring_no_str_quote_leftover(self):
+        # docstring 里漏进来的字符串引号会原样发给模型
+        doc = m.PhysioPlugin.physio.__doc__ or ""
+        self.assertNotIn("——'", doc)
+        self.assertNotIn("'什么时候病", doc)
+
+    def test_api_act_status_returns_text(self):
+        # engine 的 status 分支不产文本，API 层要自己补一句
+        p = m.PhysioPlugin(m.Context(), {})
+        p._dir = tempfile.mkdtemp(prefix="physio_md_")
+        p._states["s1"] = fresh(int(time.time() * 1000))
+        m.web_request = _Req(body={"session": "s1", "action": "status"})
+        r = asyncio.run(p.api_act())
+        self.assertTrue(r.get("ok"))
+        self.assertTrue((r.get("message") or "").strip())
+
+
 class KeywordRulesTests(unittest.TestCase):
     def test_keyword_shower_and_brush(self):
         from astrbot_plugin_physio.physio.lexicon import match_rules
