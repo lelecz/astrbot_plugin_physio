@@ -114,6 +114,7 @@ _install_fake_astrbot()
 import astrbot_plugin_physio.main as m  # noqa: E402
 from astrbot_plugin_physio.physio.engine import (  # noqa: E402
     act, describe, fresh, migrate, prompt_text, record_event, save, tick, fever_of, sick_risk,
+    cycle_info,
 )
 from astrbot_plugin_physio.physio.surface import surface_of, tips_of  # noqa: E402
 
@@ -854,6 +855,71 @@ class SurfaceTests(unittest.TestCase):
         raw2["marks"] = [{"kind": "lip", "until": now + DAY}]
         m2 = migrate(raw2, now)
         self.assertEqual(len(m2["marks"]), 1)
+
+    def test_pms_surface_adds_detail(self):
+        now = int(time.time() * 1000)
+        s = self._fresh()
+        s["cycle"] = {"startAt": now - 25 * DAY, "length": 28, "periodDays": 5, "history": []}
+        s["tender"] = 45.0
+        sf = surface_of(s, now, cycle=cycle_info(s, now), hour=14)
+        self.assertIn("胸口", sf["pms"])
+        self.assertIn("小痘", sf["pms"])
+        self.assertIn(sf["pms"], sf["lines"])
+
+    def test_caffeine_surface(self):
+        now = int(time.time() * 1000)
+        s = self._fresh()
+        s["caffeine"] = {"level": 150.0, "at": now}
+        sf = surface_of(s, now)
+        self.assertIn("手抖", sf["caffeine"])
+
+    def test_fetal_movement_tip(self):
+        now = int(time.time() * 1000)
+        s = self._fresh()
+        found = False
+        for day in range(0, 8):  # 不同日期 seed，至少一天能出现
+            ts = now + day * DAY
+            if any("小腹" in x for x in tips_of(s, ts, weeks=20)):
+                found = True
+                break
+        self.assertTrue(found)
+        # 未到中期不出现
+        self.assertFalse(any("小腹" in x for x in tips_of(s, now, weeks=10)))
+
+    def test_mark_position_and_fade(self):
+        now = int(time.time() * 1000)
+        s = self._fresh()
+        act(s, "mark", {"now": now, "markKind": "hickey", "markPos": "waist", "days": 4})
+        line = surface_of(s, now)["marks"][0]["line"]
+        self.assertIn("腰侧", line)
+        late = surface_of(s, now + 3 * DAY)["marks"][0]["line"]
+        self.assertIn("快看不见", late)
+        # 旧存档没 pos：按种类默认位置，不能崩
+        s2 = self._fresh()
+        s2["marks"] = [{"kind": "rope", "at": now, "days": 2, "until": now + DAY}]
+        self.assertIn("手腕", surface_of(s2, now)["marks"][0]["line"])
+
+    def test_event_drink_fills_gut_water(self):
+        now = int(time.time() * 1000)
+        s = self._fresh()
+        act(s, "event", {"now": now, "eventKind": "drink", "what": "一杯水"})
+        self.assertGreater(s["gutWater"], 0)
+
+
+class TrendTests(unittest.TestCase):
+    def test_snapshot_trend_points_and_bars(self):
+        now = int(time.time() * 1000)
+        p = m.PhysioPlugin(m.Context(), {})
+        p._dir = tempfile.mkdtemp(prefix="physio_trend_")
+        p._states["k"] = fresh(now)
+        snap = p._snapshot("k")
+        self.assertEqual(len(snap["trend"]["points"]), 1)
+        self.assertEqual(len(snap["trend"]["sleep"]), 7)
+        # 5 分钟内不重复采样，超过才加
+        p._history["k"][-1]["t"] -= 10 * 60_000
+        snap2 = p._snapshot("k")
+        self.assertEqual(len(snap2["trend"]["points"]), 2)
+        self.assertTrue(all("hours" in b for b in snap2["trend"]["sleep"]))
 
 
 class RobustnessTests(unittest.TestCase):

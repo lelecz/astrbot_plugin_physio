@@ -13,7 +13,7 @@ import random
 import time
 
 from .vitals import vitals_of, vitals_line
-from .surface import surface_of, surface_line, tips_of, MARK_KINDS
+from .surface import surface_of, surface_line, tips_of, MARK_KINDS, MARK_POS, MARK_POS_DEFAULT
 from typing import Any, Optional
 
 HOUR = 3_600_000
@@ -1841,10 +1841,13 @@ def act(s: dict, kind: str, opts: Optional[dict] = None) -> dict:
             mk = "other"
         days = _num(opts.get("days"), 2.0)
         days = max(0.2, min(30.0, days))
-        label, line = MARK_KINDS[mk]
+        pos = str(opts.get("markPos") or "").lower()
+        if pos not in MARK_POS:
+            pos = MARK_POS_DEFAULT.get(mk, "")
+        label, _sense = MARK_KINDS[mk]
         marks = [m for m in (s.get("marks") or []) if isinstance(m, dict)]
         marks.append({
-            "kind": mk, "label": label, "line": line, "at": now,
+            "kind": mk, "pos": pos, "label": label, "at": now,
             "days": round(days, 1), "until": now + int(days * DAY),
         })
         s["marks"] = marks[-8:]
@@ -2032,6 +2035,9 @@ def describe(s: dict, now: Optional[int] = None, r18: bool = True) -> dict:
     elif _num(s["pain"]) > 12: feels.append("有点闷闷的疼")
     if _num(s["soreness"]) > 55: feels.append("肌肉酸得抬不起来")
     elif _num(s["soreness"]) > 22: feels.append("身上有点发酸")
+    _c = cycle_info(s, now)
+    _weeks = pregnancy_weeks(s, now)
+    _hour = local_of(now, tz)["h"]
     _v = vitals_of(s, now, r18=r18)
     if _v["hrLevel"] in ("很快", "偏快"):
         feels.append(f"心跳{_v['hrLevel']}")
@@ -2039,7 +2045,7 @@ def describe(s: dict, now: Optional[int] = None, r18: bool = True) -> dict:
         feels.append(f"呼吸{_v['breathLevel']}")
     if _v["thermal"] in ("冷得发抖", "有点发冷", "有点发燥", "闷得发烫"):
         feels.append(f"身上{_v['thermal']}")
-    _sf = surface_of(s, now, r18=r18)
+    _sf = surface_of(s, now, r18=r18, cycle=_c, weeks=_weeks, hour=_hour)
     for x in _sf["lines"][:2]:
         feels.append(x)
     for _m in _sf["marks"][:1]:
@@ -2055,8 +2061,8 @@ def describe(s: dict, now: Optional[int] = None, r18: bool = True) -> dict:
     if not feels and _num(s["energy"]) > 80 and _num(s["drowsy"]) < 25: feels.append("身上很有劲")
     feels_text = "；".join(feels) + "。" if feels else "没什么特别的感觉。"
 
-    c = cycle_info(s, now)
-    weeks = pregnancy_weeks(s, now)
+    c = _c
+    weeks = _weeks
     if weeks is not None:
         cycle_line = f"怀孕第 {weeks} 周（{trimester(weeks)}）"
     elif s.get("postpartum") is not None:
@@ -2134,7 +2140,7 @@ def describe(s: dict, now: Optional[int] = None, r18: bool = True) -> dict:
         "sickRisk": sick_risk(s, now),
         "vitals": _v,
         "surface": _sf,
-        "tips": tips_of(s, now, r18=r18),
+        "tips": tips_of(s, now, r18=r18, weeks=_weeks, hour=_hour),
         "envLine": env_line,
         "cycleLine": cycle_line, "cycleExtra": " · ".join(extra),
         "sleepQualityWord": sleep_word, "sleepQualityTone": sleep_tone, "sleepQualityLine": sleep_line,
@@ -2265,7 +2271,7 @@ def prompt_text(s: dict, now: Optional[int] = None, r18: bool = True) -> str:
         "药名不用管插件认不认识：布洛芬、蒙脱石散、感冒灵、褪黑素，你自己知道它管什么，就把该变的地方用 changes 改掉。action=\"medicine\" 只负责把「吃了药」记下来、顺便推进感冒病程，它不判断药效。",
         "饿了渴了困了累了疼了，可以顺手调 physio（eat/drink/coffee/sleep/wake/relax/pet/painkiller/heat/period/conceive/birth/protect/test）；状态差的时候话变短、火气上来一点，被投喂或睡过之后会缓过来。",
         "身上黏了、头发油了、口气不清新，就调 physio(action=\"shower\") 洗澡，或 physio(action=\"brush\") 刷牙——不用自己把这些抹掉，洗完刷完体表细节会跟着变。",
-        "亲热完想留下痕迹（吻痕、咬痕、抓痕、淤青、嘴唇破了、勒痕），调 physio(action=\"mark\", mark_kind=hickey/bite/scratch/bruise/lip/rope, days=2)，它会自己淡掉；没调过就别凭空写身上有印子。",
+        "亲热完想留下痕迹（吻痕、咬痕、抓痕、淤青、嘴唇破了、勒痕），调 physio(action=\"mark\", mark_kind=hickey/bite/scratch/bruise/lip/rope, mark_where=neck/clavicle/shoulder/back/waist/thigh/wrist, days=2)，它会自己淡掉；没调过就别凭空写身上有印子。",
         "生物钟到点她会自己躺下、早上自己醒；被哄睡默认躺 4 小时，醒来还是按生物钟走。困成这样的时候别硬撑，也别装作精神很好。",
         "睡着的时候不要假装吃到、摸到、闻到——她睡着就真的没反应，醒了才知道。",
         "对方说的话里有「喂你」「摸摸头」「睡吧」「好笨」「好看」这类词时，身体会自动反应（不用你调工具），你只要顺着这个反应接话，别装作没发生。",

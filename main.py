@@ -56,7 +56,8 @@ SAFE_NOTE_KINDS = {
 }
 
 PLUGIN_NAME = "astrbot_plugin_physio"
-VERSION = "0.5.3"
+VERSION = "0.5.4"
+DAY = 86_400_000
 
 
 def _data_dir() -> str:
@@ -105,6 +106,7 @@ class PhysioPlugin(Star):
         self._dirty: set[str] = set()
         self._narrate_at: dict[str, float] = {}
         self._narrate_cache: dict[str, tuple] = {}
+        self._history: dict[str, list] = {}
         logger.info(f"[physio] 数据目录 {self._dir}")
         self._register_web_apis(context)
 
@@ -228,7 +230,8 @@ class PhysioPlugin(Star):
                 save(self._file(old_key), old)
             except Exception:
                 pass
-        for bucket in (self._last_text, self._last_hits, self._narrate_at, self._narrate_cache):
+        for bucket in (self._last_text, self._last_hits, self._narrate_at,
+                       self._narrate_cache, self._history):
             while len(bucket) > 400:
                 bucket.pop(next(iter(bucket)), None)
 
@@ -389,7 +392,53 @@ class PhysioPlugin(Star):
         }
         if not self._r18():
             data = self._redact_snapshot(data)
+        data["trend"] = self._trend(key, s, now, d)
         return data
+
+    def _trend(self, key: str, s: dict, now: int, d: dict) -> dict:
+        """面板用：最近 24 小时体温/心率（内存环形缓冲，不落盘）+ 7 天睡眠柱。"""
+        buf = self._history.setdefault(key, [])
+        if not buf or now - int(buf[-1].get("t") or 0) >= 5 * 60_000:
+            v = d.get("vitals") or {}
+            num = d.get("数值") or {}
+            buf.append({"t": now, "temp": num.get("temp"), "hr": v.get("hr")})
+        cutoff = now - 24 * 3_600_000
+        while buf and int(buf[0].get("t") or 0) < cutoff:
+            buf.pop(0)
+        if len(buf) > 300:
+            del buf[: len(buf) - 300]
+        return {"points": list(buf), "sleep": self._sleep_bars(s, now)}
+
+    def _sleep_bars(self, s: dict, now: int) -> list:
+        """最近 7 个 24 小时桶里各睡了几小时，从 sleepLog + 当前睡眠现算。"""
+        logs = []
+        for e in s.get("sleepLog") or []:
+            if not isinstance(e, dict):
+                continue
+            try:
+                logs.append((float(e.get("from")), float(e.get("to"))))
+            except (TypeError, ValueError):
+                continue
+        if s.get("sleepSince") is not None:
+            try:
+                logs.append((float(s.get("sleepSince")), float(now)))
+            except (TypeError, ValueError):
+                pass
+        bars = []
+        for i in range(7):
+            a = now - (7 - i) * DAY
+            b = a + DAY
+            total = 0.0
+            for frm, to in logs:
+                lo = max(a, frm)
+                hi = min(b, to)
+                if hi > lo:
+                    total += hi - lo
+            bars.append({
+                "label": "今天" if i == 6 else f"{7 - i - 1}天前",
+                "hours": round(total / 3_600_000, 1),
+            })
+        return bars
 
     async def api_state(self, **kwargs):
         try:
@@ -510,6 +559,7 @@ class PhysioPlugin(Star):
                 "severity": payload.get("severity"),
                 "days": payload.get("days"),
                 "markKind": payload.get("markKind") or "",
+                "markPos": payload.get("markPos") or "",
                 "like": payload.get("like"),
                 "sight": payload.get("sight") or "",
                 "smell": payload.get("smell") or "",
@@ -734,6 +784,7 @@ class PhysioPlugin(Star):
         severity: float = -1,
         days: int = 0,
         mark_kind: str = "",
+        mark_where: str = "",
         light: str = "",
         noise: str = "",
         ambient_temp: float = -999,
@@ -763,6 +814,7 @@ class PhysioPlugin(Star):
             severity(number): sick 用。刚病倒时有多种（1-100），不传默认 8
             days(number): sick 用。大概病几天（1-30），不传按病种模板随机
             mark_kind(string): mark 用。痕迹种类：hickey 吻痕 / bite 咬痕 / scratch 抓痕 / bruise 淤青 / lip 嘴唇破了 / rope 勒痕 / other 其他
+            mark_where(string): mark 用。落在哪：neck 脖子 / clavicle 锁骨 / shoulder 肩 / back 背 / waist 腰 / thigh 大腿 / wrist 手腕；不传按种类默认
             light(string): env 用。bright / normal / dark
             noise(string): env 用。quiet / normal / loud
             ambient_temp(number): env 用。环境温度 °C
@@ -809,6 +861,7 @@ class PhysioPlugin(Star):
             "severity": severity if severity >= 0 else None,
             "days": days or None,
             "markKind": mark_kind or "",
+            "markPos": mark_where or "",
             "light": light or None,
             "noise": noise or None,
             "ambientTemp": ambient_temp if ambient_temp > -100 else None,

@@ -1,4 +1,4 @@
-# 生理状态（AstrBot 插件 v0.5.3）
+# 生理状态（AstrBot 插件 v0.5.4）
 
 [![GitHub](https://img.shields.io/badge/GitHub-lelecz%2Fastrbot_plugin_physio-blue?logo=github)](https://github.com/lelecz/astrbot_plugin_physio)
 
@@ -254,3 +254,7 @@ data/plugin_data/astrbot_plugin_physio/<会话>.json
   `migrate` 把被改坏的 `sick`/`pregnant`/`postpartum`/`lactating`/`archive.firsts` 收成空值，脏存档不再让面板和注入整页崩掉；
   坏体温回退 36.5 而不是 0°C；`sleepSince` 有值但 `sleepUntil` 无效时直接当成醒来，不再原地空转两万次；
   事件式喝水补上 `gutWater`，走胃里的缓冲而不是直接补水。86 项单测
+- v0.5.4：体感再补一层——手脚（发烧手心烫 / 脱水指尖凉 / 没力气）、发烧时的寒战与退烧出汗、
+  经前下巴冒痘与胸口发胀、咖啡因的心慌手抖和晚上躺下睡不着、孕中期起的胎动（按天稳定，不会每轮乱抖）；
+  痕迹可以落在脖子/锁骨/肩/背/腰/大腿/手腕，描述跟着位置走，并按剩余天数写「淡下去 / 快看不见」；
+  面板加 24 小时体温/心率折线（内存缓冲，不落盘）和 7 天睡眠柱状，留痕按钮旁可选位置。92 项单测
